@@ -90,7 +90,7 @@ async function handle(req: Request) {
   if (req.method === 'GET' && path === '/api/health') return { status: 'ok' };
   let body: Record<string, unknown> = {};
   if (req.method === 'POST') {
-    const maxBody=path==='/api/repairs/photo'||path==='/api/utilities/reading'?4300000:path==='/api/community/profile'?1500000:path==='/api/communications/prepare'?60000:16384;
+    const maxBody=path==='/api/repairs/photo'||path==='/api/utilities/reading'?4300000:path==='/api/inspections'?4700000:path==='/api/community/profile'?1500000:path==='/api/communications/prepare'?60000:16384;
     check(Number(req.headers.get('content-length') || 0) < maxBody, 'Request is too large.', 413);
     const raw = await req.text();
     check(raw.length < maxBody, 'Request is too large.', 413);
@@ -253,7 +253,12 @@ async function handle(req: Request) {
       unwrap(await db.from('property_inspections').select('*').in('property_id',ids).match(tenant?{tenant_id:user.id}:{}).order('created_at',{ascending:false}).limit(100))||[],
       unwrap(await db.from('tenant_visitor_passes').select('id,property_id,tenant_id,visitor_name,purpose,starts_at,expires_at,status,created_at').in('property_id',ids).match(tenant?{tenant_id:user.id}:{}).order('created_at',{ascending:false}).limit(100))||[]
     ]);
-    return {rules,readings,inspections,passes};
+    const inspectionsWithPhotos=await Promise.all(inspections.map(async(inspection:any)=>{
+      const paths=(inspection.checklist||[]).flatMap((item:any)=>Array.isArray(item.photos)?item.photos:[]);
+      const signed=await Promise.all(paths.map(async(path:string)=>{const result=await db.storage.from('repair-photos').createSignedUrl(path,600);return result.error?null:result.data?.signedUrl||null;}));
+      return {...inspection,photos:signed.filter(Boolean)};
+    }));
+    return {rules,readings,inspections:inspectionsWithPhotos,passes};
   }
   if(path==='/api/utilities/rules'&&req.method==='POST'){
     check(['owner','manager'].includes(user.role),'Property management access required.',403);const p=await ownedProperty(user,body.propertyId),unitId=uuid(body.unitId),tenantId=uuid(body.tenantId);
@@ -277,7 +282,13 @@ async function handle(req: Request) {
   if(path==='/api/inspections'&&req.method==='POST'){
     check(['owner','manager'].includes(user.role),'Property management access required.',403);const property=await ownedProperty(user,body.propertyId),assignment=unwrap(await db.from('unit_assignments').select('id,tenant_id,property_id').eq('id',uuid(body.assignmentId)).eq('property_id',property.id).maybeSingle());check(assignment,'Tenancy not found.',404);
     check(['Move-in','Move-out'].includes(String(body.type)),'Choose an inspection type.');check(Array.isArray(body.checklist)&&body.checklist.length>0&&body.checklist.length<=60,'Add inspection checklist items.');
-    return unwrap(await db.from('property_inspections').insert({property_id:property.id,assignment_id:assignment.id,tenant_id:assignment.tenant_id,inspection_type:body.type,checklist:body.checklist.map((x:any)=>({item:String(x.item||'').slice(0,120),condition:String(x.condition||'').slice(0,40),notes:String(x.notes||'').slice(0,500)})),notes:typeof body.notes==='string'?body.notes.slice(0,3000):'',created_by:user.id}).select('*').single());
+    const encodedPhotos=Array.isArray(body.photos)?body.photos:[];check(encodedPhotos.length<=3,'Attach up to three inspection photos.');
+    const inspectionId=crypto.randomUUID(),photoPaths:string[]=[];
+    for(const encoded of encodedPhotos){const match=String(encoded).match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);check(match,'Inspection photos must be JPEG, PNG or WebP.');const bytes=Uint8Array.from(atob(match[2]),c=>c.charCodeAt(0));check(bytes.length<=1048576,'Each inspection photo must be under 1 MB.');const ext=match[1]==='image/jpeg'?'jpg':match[1]==='image/png'?'png':'webp',path=`inspection-evidence/${inspectionId}/${crypto.randomUUID()}.${ext}`,saved=await db.storage.from('repair-photos').upload(path,bytes,{contentType:match[1],upsert:false});if(saved.error){if(photoPaths.length)await db.storage.from('repair-photos').remove(photoPaths);throw new HttpError(500,'Could not save inspection photo evidence.');}photoPaths.push(path);}
+    const checklist:any[]=body.checklist.map((x:any)=>({item:String(x.item||'').slice(0,120),condition:String(x.condition||'').slice(0,40),notes:String(x.notes||'').slice(0,500)}));if(photoPaths.length)checklist.push({item:'Photo evidence',condition:'Recorded',notes:'Photos attached to this inspection report.',photos:photoPaths});
+    const inserted=await db.from('property_inspections').insert({id:inspectionId,property_id:property.id,assignment_id:assignment.id,tenant_id:assignment.tenant_id,inspection_type:body.type,checklist,notes:typeof body.notes==='string'?body.notes.slice(0,3000):'',created_by:user.id}).select('*').single();if(inserted.error){if(photoPaths.length)await db.storage.from('repair-photos').remove(photoPaths);throw inserted.error;}
+    const row=inserted.data;unwrap(await db.from('workflow_events').insert({property_id:property.id,actor_id:user.id,entity_type:'property-inspection',entity_id:row.id,action:'inspection-created',before_data:null,after_data:{inspection_type:row.inspection_type,checklist:row.checklist,photo_count:photoPaths.length},reason:'Move-in/move-out condition report created.'}));
+    const photos=await Promise.all(photoPaths.map(async(path)=>{const result=await db.storage.from('repair-photos').createSignedUrl(path,600);return result.error?null:result.data?.signedUrl||null;}));return {...row,photos:photos.filter(Boolean)};
   }
   if(path==='/api/inspections/sign'&&req.method==='POST'){
     check(user.role==='tenant','Tenant access required.',403);const name=text(body.signedName,'Your full name',255),row=unwrap(await db.from('property_inspections').update({status:'Signed',signed_name:name,signed_at:new Date().toISOString()}).eq('id',uuid(body.id)).eq('tenant_id',user.id).eq('status','Awaiting tenant signature').select('*').maybeSingle());check(row,'Inspection not found or already signed.',404);unwrap(await db.from('workflow_events').insert({property_id:row.property_id,actor_id:user.id,entity_type:'property-inspection',entity_id:row.id,action:'inspection-signed',before_data:null,after_data:{signed_name:name,signed_at:row.signed_at},reason:'Tenant acknowledged inspection checklist.'}));return row;
