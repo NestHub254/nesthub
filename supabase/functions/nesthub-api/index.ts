@@ -13,7 +13,7 @@ const origins = new Set([
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 // Public OAuth audience owned by the NestHub Google Cloud project (not a secret).
 const googleClientId = Deno.env.get('GOOGLE_CLIENT_ID') || '687819091894-qb0bn62e5ufc3c5uh9is98et445p9sb7.apps.googleusercontent.com';
-type Account = { id: string; full_name: string; email: string; role: string; property_id: string | null; password_hash: string; google_subject: string | null };
+type Account = { id: string; full_name: string; email: string; role: string; property_id: string | null; password_hash: string; google_subject: string | null; removed_at?: string | null };
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 function check(condition: unknown, message: string, status = 400): asserts condition {
   if (!condition) throw new HttpError(status, message);
@@ -44,8 +44,8 @@ function unwrap<T>({ data, error }: { data: T; error: { code?: string; message: 
   }
   return data;
 }
-function publicUser(user: Pick<Account, 'id' | 'full_name' | 'email' | 'role' | 'property_id'>) {
-  return { userId: user.id, fullName: user.full_name, email: user.email, role: user.role, propertyId: user.property_id };
+function publicUser(user: Pick<Account, 'id' | 'full_name' | 'email' | 'role' | 'property_id' | 'removed_at'>) {
+  return { userId: user.id, fullName: user.full_name, email: user.email, role: user.role, propertyId: user.property_id, removedAt: user.removed_at ?? null };
 }
 async function digest(token: string) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))].map(v => v.toString(16).padStart(2, '0')).join('');
@@ -61,7 +61,7 @@ async function currentUser(req: Request): Promise<Account> {
   const record = unwrap(await db.from('app_sessions').select('user_id').eq('token_hash', await digest(token)).gt('expires_at', new Date().toISOString()).maybeSingle());
   check(record, 'Your session expired. Please log in again.', 401);
   const user = unwrap(await db.from('users').select('*').eq('id', record.user_id).maybeSingle());
-  check(user, 'Please log in again.', 401);
+  check(user && !user.removed_at, 'This account no longer has access. Contact the property owner.', 401);
   // A tenant's active lease is the authoritative property link. Older or
   // manually repaired accounts can have a null users.property_id even though
   // their active unit assignment is valid; resolve it for this request so the
@@ -212,6 +212,7 @@ async function handle(req: Request) {
         user = unwrap(await db.from('users').update({ google_subject: identity.sub }).eq('id', user.id).select('*').single());
       }
       check(user.role !== 'tenant', 'Tenant accounts must sign in with email and password in the tenant portal.', 403);
+      check(!user.removed_at, 'This staff account has been removed. Contact the property owner.', 403);
       return session(user);
     }
     const address = email(body.email);
@@ -224,7 +225,7 @@ async function handle(req: Request) {
       return session(user);
     }
     const user = unwrap(await db.from('users').select('*').eq('email', address).maybeSingle());
-    check(user && await bcrypt.compare(pass, user.password_hash), 'Incorrect email or password.', 401);
+    check(user && !user.removed_at && await bcrypt.compare(pass, user.password_hash), 'Incorrect email or password.', 401);
     if (body.portal) check((body.portal === 'tenant') === (user.role === 'tenant'), 'Please use the portal for your account.', 403);
     return session(user);
   }
@@ -541,11 +542,22 @@ async function handle(req: Request) {
     return unwrap(await db.from('properties').insert({ owner_id: user.id, name: text(body.name, 'Property name'), address: body.address ? text(body.address, 'Address') : null }).select('id,name,address,owner_id').single());
   }
   if (path === '/api/users') {
+    if (req.method === 'DELETE') {
+      check(user.role === 'owner', 'Only the property owner can remove staff.', 403);
+      const propertyId = uuid(body.propertyId);
+      await ownedProperty(user, propertyId);
+      const staffId = uuid(body.userId);
+      return unwrap(await db.rpc('remove_property_staff', {
+        p_owner: user.id,
+        p_property: propertyId,
+        p_staff: staffId,
+      }));
+    }
     check(['owner','manager'].includes(user.role), 'Owner or reception access required.', 403);
     const propertyId = user.role === 'manager' ? user.property_id : req.method === 'GET' ? url.searchParams.get('propertyId') : body.propertyId;
     if (req.method === 'GET' && !propertyId) return [];
     await ownedProperty(user, propertyId);
-    if (req.method === 'GET') return (unwrap(await db.from('users').select('id,full_name,email,role,property_id').eq('property_id', propertyId)) || []).map(publicUser);
+    if (req.method === 'GET') return (unwrap(await db.from('users').select('id,full_name,email,role,property_id,removed_at').eq('property_id', propertyId)) || []).map(publicUser);
     if (req.method === 'POST') {
       check(['tenant','manager','maintenance'].includes(String(body.role)), 'Choose a tenant, reception or maintenance role.');
       check(user.role === 'owner' || body.role === 'tenant', 'Reception can create tenant accounts only.', 403);
