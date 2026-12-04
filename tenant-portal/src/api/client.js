@@ -9,7 +9,7 @@ export async function api(path, options = {}) {
   const session = getSession();
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
-    signal: options.signal || AbortSignal.timeout(30000),
+    signal: options.signal || AbortSignal.timeout(3000),
     headers: {
       'Content-Type': 'application/json',
       ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
