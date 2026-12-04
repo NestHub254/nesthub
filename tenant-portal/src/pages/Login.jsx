@@ -6,6 +6,10 @@ export default function Login() {
   const navigate = useNavigate();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [mode,setMode]=useState('password');
+  const [phone,setPhone]=useState('');
+  const [otp,setOtp]=useState('');
+  const [codeSent,setCodeSent]=useState(false);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -26,6 +30,20 @@ export default function Login() {
     }
   }
 
+  async function requestCode(event){
+    event.preventDefault();setError('');setLoading(true);
+    try{const result=await api('/api/auth/tenant-otp/request',{method:'POST',body:JSON.stringify({phone})});setCodeSent(true);setError(result.message);}
+    catch(err){setError(err.message);}
+    finally{setLoading(false);}
+  }
+
+  async function verifyCode(event){
+    event.preventDefault();setError('');setLoading(true);
+    try{const result=await api('/api/auth/tenant-otp/verify',{method:'POST',body:JSON.stringify({phone,otp})});if(result.role!=='tenant')throw new Error('This portal is for tenant accounts only.');saveSession(result);navigate('/app');}
+    catch(err){setError(err.message);}
+    finally{setLoading(false);}
+  }
+
   return (
     <div className="tp-page">
       <div className="tp-card">
@@ -36,7 +54,8 @@ export default function Login() {
           <h1>Welcome back.</h1>
           <p className="tp-sub">Log in with the account your building's reception team set up for you.</p>
 
-          <form onSubmit={handleSubmit}>
+          <div className="tp-row" role="tablist" aria-label="Tenant sign-in method"><button type="button" className="tp-link" aria-selected={mode==='password'} onClick={()=>{setMode('password');setError('');}}>Email and password</button><button type="button" className="tp-link" aria-selected={mode==='phone'} onClick={()=>{setMode('phone');setError('');}}>Phone code</button></div>
+          {mode==='password'?<form onSubmit={handleSubmit}>
             <label>Email
               <input type="email" name="email" required autoFocus />
             </label>
@@ -48,7 +67,13 @@ export default function Login() {
             </div>
             {error && <p className="tp-error">{error}</p>}
             <button className="tp-btn" disabled={loading}>{loading ? 'Logging in…' : 'Log in'}</button>
-          </form>
+          </form>:<form onSubmit={codeSent?verifyCode:requestCode}>
+            <label>Kenyan phone number<input type="tel" inputMode="tel" autoComplete="tel" required value={phone} onChange={e=>setPhone(e.target.value)} placeholder="07xx xxx xxx" /></label>
+            {codeSent&&<label>Six-digit code<input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={otp} onChange={e=>setOtp(e.target.value.replace(/\D/g,'').slice(0,6))} /></label>}
+            {error&&<p className={codeSent&&error.startsWith('If this phone')?'tp-fine':'tp-error'} role="status">{error}</p>}
+            <button className="tp-btn" disabled={loading}>{loading?'Please wait…':codeSent?'Verify and log in':'Send one-time code'}</button>
+            {codeSent&&<button type="button" className="tp-link" disabled={loading} onClick={()=>{setCodeSent(false);setOtp('');setError('');}}>Use a different number</button>}
+          </form>}
 
           <p className="tp-fine">Don't have a login yet? Ask your building's reception desk to create one for you.</p>
         </div>

@@ -90,7 +90,7 @@ async function handle(req: Request) {
   if (req.method === 'GET' && path === '/api/health') return { status: 'ok' };
   let body: Record<string, unknown> = {};
   if (req.method === 'POST') {
-    const maxBody=path==='/api/repairs/photo'?4300000:path==='/api/community/profile'?1500000:path==='/api/communications/prepare'?60000:16384;
+    const maxBody=path==='/api/repairs/photo'||path==='/api/utilities/reading'?4300000:path==='/api/community/profile'?1500000:path==='/api/communications/prepare'?60000:16384;
     check(Number(req.headers.get('content-length') || 0) < maxBody, 'Request is too large.', 413);
     const raw = await req.text();
     check(raw.length < maxBody, 'Request is too large.', 413);
@@ -141,6 +141,42 @@ async function handle(req: Request) {
     check(valid,'The link or code is invalid, expired, or used. Request a new email.',400);
     return {message:'Password reset. Sign in with your new password.'};
   }
+  if(req.method==='POST'&&['/api/auth/tenant-otp/request','/api/auth/tenant-otp/verify'].includes(path)){
+    const ip=req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()||'unknown';
+    await rateLimit(`tenant-otp-ip:${ip}`,20);
+    const supplied=typeof body.phone==='string'?body.phone.trim().replace(/[\s()-]/g,''):'';
+    const phone=supplied.startsWith('+254')?supplied:supplied.startsWith('254')?'+'+supplied:supplied.startsWith('0')?'+254'+supplied.slice(1):supplied;
+    check(/^\+254[17]\d{8}$/.test(phone),'Enter a valid Kenyan mobile number.');
+    await rateLimit(`tenant-otp-phone:${phone}`,path.endsWith('/request')?4:10);
+    const variants=[phone,`0${phone.slice(4)}`,phone.slice(1)];
+    const user=unwrap(await db.from('users').select('*').eq('role','tenant').in('phone',variants).limit(1).maybeSingle());
+    if(path.endsWith('/request')){
+      const response={message:'If this phone number belongs to an active tenant account, a one-time code will be sent.'};
+      if(!user)return response;
+      let config:Record<string,string>;
+      try{config=unwrap(await db.rpc('nesthub_communication_configuration')) as Record<string,string>;}catch{return response;}
+      const key=Deno.env.get('AT_API_KEY')||config.nesthub_at_api_key,userName=Deno.env.get('AT_USERNAME')||config.nesthub_at_username,sender=Deno.env.get('AT_SENDER')||config.nesthub_at_sender,mode=Deno.env.get('AT_MODE')||config.nesthub_at_mode;
+      check(key&&userName&&mode==='live','Tenant phone sign-in is unavailable. Contact property management.',503);
+      const otp=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,'0');
+      const row=unwrap(await db.from('tenant_phone_otps').insert({user_id:user.id,otp_hash:await digest(`${user.id}:${otp}`),expires_at:new Date(Date.now()+300000).toISOString()}).select('id').single());
+      check(row,'Could not create a sign-in code. Please try again.',500);
+      try{
+        const payload=new URLSearchParams({username:userName,to:phone,message:`NestHub verification code: ${otp}. It expires in 5 minutes. Do not share this code.`,bulkSMSMode:'1',...(sender?{from:sender}:{})});
+        const sent=await fetch('https://api.africastalking.com/version1/messaging',{method:'POST',headers:{apikey:key,Accept:'application/json','Content-Type':'application/x-www-form-urlencoded'},body:payload,signal:AbortSignal.timeout(12000)});
+        const data=await sent.json().catch(()=>({})),status=data.SMSMessageData?.Recipients?.[0]?.statusCode;
+        if(!sent.ok||Number(status)!==101)throw new Error('Provider rejected OTP');
+      }catch{unwrap(await db.from('tenant_phone_otps').delete().eq('id',row.id));throw new HttpError(503,'Could not send your code. Please try again or use your password.');}
+      return response;
+    }
+    check(user,'The code is invalid or expired. Use your tenant phone number and request a new code.',401);
+    check(typeof body.otp==='string'&&/^\d{6}$/.test(body.otp),'Enter the six-digit code.');
+    const rows=unwrap(await db.from('tenant_phone_otps').select('id,otp_hash').eq('user_id',user.id).is('consumed_at',null).gt('expires_at',new Date().toISOString()).order('created_at',{ascending:false}).limit(5))||[];
+    const otpHash=await digest(`${user.id}:${body.otp}`),match=rows.find(row=>row.otp_hash===otpHash);
+    check(match,'The code is invalid or expired. Request a new code.',401);
+    const consumed=unwrap(await db.from('tenant_phone_otps').update({consumed_at:new Date().toISOString()}).eq('id',match.id).is('consumed_at',null).select('id'))||[];
+    check(consumed.length===1,'The code has already been used. Request a new code.',401);
+    return session(user);
+  }
   if (req.method === 'POST' && ['/api/auth/login', '/api/auth/register', '/api/auth/google'].includes(path)) {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
     await rateLimit(`ip:${ip}`);
@@ -184,8 +220,159 @@ async function handle(req: Request) {
     if (body.portal) check((body.portal === 'tenant') === (user.role === 'tenant'), 'Please use the portal for your account.', 403);
     return session(user);
   }
+  if(path==='/api/payments/mpesa/callback'&&req.method==='POST'){
+    const callback=(body as any)?.Body?.stkCallback;
+    check(callback&&typeof callback.CheckoutRequestID==='string','Invalid M-Pesa callback.');
+    const attempt=unwrap(await db.from('mpesa_stk_attempts').select('*').eq('checkout_request_id',callback.CheckoutRequestID).maybeSingle());
+    check(attempt,'M-Pesa request not found.',404);
+    if(attempt.status==='Confirmed')return {ResultCode:0,ResultDesc:'Already processed'};
+    if(Number(callback.ResultCode)!==0){unwrap(await db.from('mpesa_stk_attempts').update({status:'Failed',result_code:String(callback.ResultCode),updated_at:new Date().toISOString()}).eq('id',attempt.id));return {ResultCode:0,ResultDesc:'Accepted'};}
+    const items=Array.isArray(callback.CallbackMetadata?.Item)?callback.CallbackMetadata.Item:[],get=(name:string)=>items.find((item:any)=>item.Name===name)?.Value;
+    const callbackAmount=Number(get('Amount')),receipt=String(get('MpesaReceiptNumber')||''),callbackPhone=String(get('PhoneNumber')||'');
+    check(callbackAmount===Number(attempt.amount)&&/^\d{6,24}$/.test(receipt)&&callbackPhone===attempt.phone.slice(1),'M-Pesa callback details did not match the pending request.',409);
+    const integration=unwrap(await db.rpc('read_property_mpesa_integration',{p_actor:attempt.tenant_id,p_property:attempt.property_id})) as any;
+    check(integration?.credentials,'M-Pesa integration credentials are unavailable.',503);
+    const c=integration.credentials,base=integration.environment==='sandbox'?'https://sandbox.safaricom.co.ke':'https://api.safaricom.co.ke';
+    const auth=await fetch(`${base}/oauth/v1/generate?grant_type=client_credentials`,{headers:{Authorization:`Basic ${btoa(`${c.consumerKey}:${c.consumerSecret}`)}`},signal:AbortSignal.timeout(12000)}),authData=await auth.json().catch(()=>({}));
+    check(auth.ok&&typeof authData.access_token==='string','Could not verify the M-Pesa callback with Safaricom.',502);
+    const now=new Date(),parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(now),stamp=(key:string)=>parts.find(p=>p.type===key)?.value||'00',timestamp=`${stamp('year')}${stamp('month')}${stamp('day')}${stamp('hour')}${stamp('minute')}${stamp('second')}`;
+    const query=await fetch(`${base}/mpesa/stkpushquery/v1/query`,{method:'POST',headers:{Authorization:`Bearer ${authData.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({BusinessShortCode:c.shortcode,Password:btoa(`${c.shortcode}${c.passkey}${attempt.stk_timestamp}`),Timestamp:attempt.stk_timestamp,CheckoutRequestID:attempt.checkout_request_id}),signal:AbortSignal.timeout(12000)}),queryData=await query.json().catch(()=>({}));
+    check(query.ok&&queryData.ResponseCode==='0'&&String(queryData.ResultCode)==='0','Safaricom has not confirmed this payment request.',409);
+    unwrap(await db.rpc('confirm_mpesa_stk_attempt',{p_attempt:attempt.id,p_amount:callbackAmount,p_receipt:receipt}));
+    return {ResultCode:0,ResultDesc:'Accepted'};
+  }
   const user = await currentUser(req);
-  if(path.startsWith('/api/community')||path.startsWith('/api/communications'))return await communityRoutes(req,url,path,body,user,{db,check,unwrap,uuid,text,ownedProperty,rateLimit});
+  if(path==='/api/resident-tools'&&req.method==='GET'){
+    const properties=unwrap(await db.from('properties').select('id').eq('id',user.property_id||'00000000-0000-0000-0000-000000000000'))||[];
+    const ids=properties.map(p=>p.id); if(user.role==='owner'){const owned=unwrap(await db.from('properties').select('id').eq('owner_id',user.id))||[];ids.push(...owned.map(p=>p.id));}
+    if(!ids.length)return {rules:[],readings:[],inspections:[],passes:[]};
+    const tenant=user.role==='tenant';
+    const [rules,readings,inspections,passes]=await Promise.all([
+      tenant?[]:unwrap(await db.from('utility_billing_rules').select('*').in('property_id',ids).order('created_at',{ascending:false}))||[],
+      unwrap(await db.from('utility_meter_readings').select('*').in('property_id',ids).match(tenant?{tenant_id:user.id}:{}).order('created_at',{ascending:false}).limit(100))||[],
+      unwrap(await db.from('property_inspections').select('*').in('property_id',ids).match(tenant?{tenant_id:user.id}:{}).order('created_at',{ascending:false}).limit(100))||[],
+      unwrap(await db.from('tenant_visitor_passes').select('id,property_id,tenant_id,visitor_name,purpose,starts_at,expires_at,status,created_at').in('property_id',ids).match(tenant?{tenant_id:user.id}:{}).order('created_at',{ascending:false}).limit(100))||[]
+    ]);
+    return {rules,readings,inspections,passes};
+  }
+  if(path==='/api/utilities/rules'&&req.method==='POST'){
+    check(['owner','manager'].includes(user.role),'Property management access required.',403);const p=await ownedProperty(user,body.propertyId),unitId=uuid(body.unitId),tenantId=uuid(body.tenantId);
+    const mode=body.mode==='fixed'?'fixed':'metered',kind=['Water','Electricity','Other'].includes(String(body.kind))?String(body.kind):'Other';
+    check((unwrap(await db.from('workspace_records').select('id').eq('id',unitId).eq('property_id',p.id).eq('category','units/inventory').maybeSingle())),'Choose a unit in this property.');
+    check(unwrap(await db.from('unit_assignments').select('id').eq('unit_id',unitId).eq('tenant_id',tenantId).is('ended_at',null).maybeSingle()),'Choose the current resident of this unit.');
+    const row=unwrap(await db.from('utility_billing_rules').upsert({property_id:p.id,unit_id:unitId,tenant_id:tenantId,utility_type:kind,meter_reference:typeof body.meterReference==='string'?body.meterReference.slice(0,100):'',billing_mode:mode,monthly_amount:mode==='fixed'?Number(body.amount):null,rate_per_unit:mode==='metered'?Number(body.rate):null,active:true,created_by:user.id},{onConflict:'unit_id,utility_type'}).select('*').single());
+    return row;
+  }
+  if(path==='/api/utilities/reading'&&req.method==='POST'){
+    check(['owner','manager'].includes(user.role),'Property management access required.',403);const rule=unwrap(await db.from('utility_billing_rules').select('*').eq('id',uuid(body.ruleId)).maybeSingle());check(rule,'Utility rule not found.',404);await ownedProperty(user,rule.property_id);
+    check(/^\d{4}-\d{2}-01$/.test(String(body.period)),'Choose a billing month.');const prev=Number(body.previous),curr=Number(body.current);check(Number.isFinite(prev)&&Number.isFinite(curr)&&curr>=prev,'Current reading must be at least the previous reading.');
+    const encoded=String(body.photo||''),match=encoded.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);check(match,'Attach a meter photo (JPEG, PNG or WebP).');const bytes=Uint8Array.from(atob(match[2]),c=>c.charCodeAt(0));check(bytes.length<=3145728,'Meter photos must be under 3 MB.');
+    const assignment=unwrap(await db.from('unit_assignments').select('id').eq('unit_id',rule.unit_id).eq('tenant_id',rule.tenant_id).is('ended_at',null).maybeSingle());check(assignment,'No active tenancy is linked to this utility rule.');
+    const period=String(body.period),rate=Number(rule.rate_per_unit),consumption=curr-prev,amount=Math.round(consumption*rate*100)/100,dueOn=`${period.slice(0,7)}-01`;
+    const charge=unwrap(await db.from('rental_charges').insert({property_id:rule.property_id,tenant_id:rule.tenant_id,assignment_id:assignment.id,kind:rule.utility_type,description:`${rule.utility_type} meter ${rule.meter_reference||''} · ${period.slice(0,7)} · ${consumption} units`,amount,due_on:dueOn,period}).select('id').single());
+    const path=`utility-meter/${rule.id}/${crypto.randomUUID()}.${match[1]==='image/jpeg'?'jpg':match[1]==='image/png'?'png':'webp'}`;const up=await db.storage.from('repair-photos').upload(path,bytes,{contentType:match[1],upsert:false});if(up.error){await db.from('rental_charges').delete().eq('id',charge.id);throw new HttpError(500,'Could not save the meter photo.');}
+    const row=unwrap(await db.from('utility_meter_readings').insert({property_id:rule.property_id,rule_id:rule.id,tenant_id:rule.tenant_id,billing_period:period,previous_reading:prev,current_reading:curr,consumption,rate_per_unit:rate,amount,photo_path:path,charge_id:charge.id,recorded_by:user.id}).select('*').single());
+    unwrap(await db.from('workflow_events').insert({property_id:rule.property_id,actor_id:user.id,entity_type:'utility-meter-reading',entity_id:row.id,action:'meter-reading-billed',before_data:null,after_data:row,reason:'Meter photo evidence saved.'}));return {message:'Meter reading saved and utility bill added.',reading:row};
+  }
+  if(path==='/api/inspections'&&req.method==='POST'){
+    check(['owner','manager'].includes(user.role),'Property management access required.',403);const property=await ownedProperty(user,body.propertyId),assignment=unwrap(await db.from('unit_assignments').select('id,tenant_id,property_id').eq('id',uuid(body.assignmentId)).eq('property_id',property.id).maybeSingle());check(assignment,'Tenancy not found.',404);
+    check(['Move-in','Move-out'].includes(String(body.type)),'Choose an inspection type.');check(Array.isArray(body.checklist)&&body.checklist.length>0&&body.checklist.length<=60,'Add inspection checklist items.');
+    return unwrap(await db.from('property_inspections').insert({property_id:property.id,assignment_id:assignment.id,tenant_id:assignment.tenant_id,inspection_type:body.type,checklist:body.checklist.map((x:any)=>({item:String(x.item||'').slice(0,120),condition:String(x.condition||'').slice(0,40),notes:String(x.notes||'').slice(0,500)})),notes:typeof body.notes==='string'?body.notes.slice(0,3000):'',created_by:user.id}).select('*').single());
+  }
+  if(path==='/api/inspections/sign'&&req.method==='POST'){
+    check(user.role==='tenant','Tenant access required.',403);const name=text(body.signedName,'Your full name',255),row=unwrap(await db.from('property_inspections').update({status:'Signed',signed_name:name,signed_at:new Date().toISOString()}).eq('id',uuid(body.id)).eq('tenant_id',user.id).eq('status','Awaiting tenant signature').select('*').maybeSingle());check(row,'Inspection not found or already signed.',404);unwrap(await db.from('workflow_events').insert({property_id:row.property_id,actor_id:user.id,entity_type:'property-inspection',entity_id:row.id,action:'inspection-signed',before_data:null,after_data:{signed_name:name,signed_at:row.signed_at},reason:'Tenant acknowledged inspection checklist.'}));return row;
+  }
+  if(path==='/api/visitor-passes'&&req.method==='POST'){
+    check(user.role==='tenant'&&user.property_id,'Tenant access required.',403);const visitor=text(body.visitorName,'Visitor name',120),purpose=typeof body.purpose==='string'?body.purpose.slice(0,300):'',hours=Number(body.hours);check(Number.isInteger(hours)&&hours>=1&&hours<=48,'Pass duration must be 1 to 48 hours.');
+    const pin=String(crypto.getRandomValues(new Uint32Array(1))[0]%100000000).padStart(8,'0');const row=unwrap(await db.from('tenant_visitor_passes').insert({property_id:user.property_id,tenant_id:user.id,visitor_name:visitor,purpose,pin_hash:await digest(pin),starts_at:new Date().toISOString(),expires_at:new Date(Date.now()+hours*3600000).toISOString()}).select('id,visitor_name,purpose,starts_at,expires_at,status').single());return {...row,pin};
+  }
+  if(path==='/api/visitor-passes/verify'&&req.method==='POST'){
+    check(['owner','manager','maintenance'].includes(user.role),'Property staff access required.',403);const propertyId=user.role==='owner'?uuid(body.propertyId):user.property_id;check(propertyId,'Property access required.',403);await ownedProperty(user,propertyId);const pass=unwrap(await db.from('tenant_visitor_passes').select('id,expires_at,status,tenant_id').eq('property_id',propertyId).eq('pin_hash',await digest(text(body.pin,'PIN',8))).maybeSingle());check(pass&&pass.status==='Active'&&new Date(pass.expires_at)>new Date(),'Pass is invalid or expired.',404);unwrap(await db.from('tenant_visitor_passes').update({status:'Used'}).eq('id',pass.id));return {valid:true,message:'Visitor pass verified and marked used.'};
+  }
+  if(path==='/api/integrations/mpesa'&&req.method==='GET'){
+    check(['owner','manager'].includes(user.role),'Property management access required.',403);
+    const property=await ownedProperty(user,url.searchParams.get('propertyId'));
+    const row=unwrap(await db.from('property_mpesa_integrations').select('environment,transaction_type,enabled,updated_at').eq('property_id',property.id).maybeSingle());
+    return {configured:!!row,enabled:row?.enabled||false,environment:row?.environment||null,transactionType:row?.transaction_type||null,updatedAt:row?.updated_at||null,callbackUrl:`${Deno.env.get('SUPABASE_URL')}/functions/v1/nesthub-api/api/payments/mpesa/callback`};
+  }
+  if(path==='/api/integrations/mpesa'&&req.method==='POST'){
+    check(['owner','manager'].includes(user.role),'Property management access required.',403);
+    const property=await ownedProperty(user,body.propertyId),credentials=body.credentials as Record<string,unknown>;
+    check(credentials&&typeof credentials==='object'&&!Array.isArray(credentials),'Enter M-Pesa Daraja credentials.');
+    const consumerKey=text(credentials.consumerKey,'Consumer key',255),consumerSecret=text(credentials.consumerSecret,'Consumer secret',255),shortcode=text(credentials.shortcode,'Shortcode',12),passkey=text(credentials.passkey,'Passkey',255);
+    check(/^\d{5,7}$/.test(shortcode),'Shortcode must contain 5 to 7 digits.');
+    const environment=body.environment==='live'?'live':'sandbox',transactionType=body.transactionType==='CustomerBuyGoodsOnline'?'CustomerBuyGoodsOnline':'CustomerPayBillOnline',enabled=body.enabled===true;
+    unwrap(await db.rpc('save_property_mpesa_integration',{p_actor:user.id,p_property:property.id,p_credentials:{consumerKey,consumerSecret,shortcode,passkey},p_environment:environment,p_transaction_type:transactionType,p_enabled:enabled}));
+    return {message:'Daraja credentials saved encrypted in Supabase Vault.',configured:true,enabled,environment,transactionType};
+  }
+  if(path==='/api/payments/mpesa/stk'&&req.method==='POST'){
+    check(user.role==='tenant'&&user.property_id,'Tenant access required.',403);
+    const propertyId=uuid(body.propertyId),chargeId=uuid(body.chargeId),amount=Number(body.amount);
+    check(propertyId===user.property_id,'You do not have access to this property.',403);
+    check(Number.isInteger(amount)&&amount>0&&amount<=99999999,'Enter an amount in whole KES.');
+    const supplied=typeof body.phone==='string'?body.phone.trim().replace(/[\s()-]/g,''):'';
+    const phone=supplied.startsWith('+254')?supplied:supplied.startsWith('254')?'+'+supplied:supplied.startsWith('0')?'+254'+supplied.slice(1):supplied;
+    check(/^\+254[17]\d{8}$/.test(phone),'Enter a valid Kenyan mobile number.');
+    await rateLimit(`stk:${user.id}`,8);
+    const assignment=unwrap(await db.from('unit_assignments').select('id').eq('tenant_id',user.id).eq('property_id',propertyId).is('ended_at',null).limit(1));check(assignment?.length,'An active tenancy is required.',403);
+    const charge=unwrap(await db.from('rental_charges').select('*').eq('id',chargeId).eq('property_id',propertyId).eq('tenant_id',user.id).maybeSingle());check(charge,'Bill not found.',404);
+    const integration=unwrap(await db.rpc('read_property_mpesa_integration',{p_actor:user.id,p_property:propertyId})) as any;
+    check(integration?.credentials,'Property M-Pesa collection is not configured.',409);
+    check(integration.enabled===true||integration.environment==='sandbox','Live M-Pesa collection is disabled by property management.',409);
+    const c=integration.credentials,base=integration.environment==='sandbox'?'https://sandbox.safaricom.co.ke':'https://api.safaricom.co.ke';
+    let accessToken:string;
+    try{const auth=await fetch(`${base}/oauth/v1/generate?grant_type=client_credentials`,{headers:{Authorization:`Basic ${btoa(`${c.consumerKey}:${c.consumerSecret}`)}`},signal:AbortSignal.timeout(12000)});const data=await auth.json().catch(()=>({}));check(auth.ok&&typeof data.access_token==='string','Could not authenticate with Safaricom Daraja.',502);accessToken=data.access_token;}catch(error){if(error instanceof HttpError)throw error;throw new HttpError(502,'Safaricom Daraja is not responding. Try again shortly.');}
+    const now=new Date(),parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(now),stamp=(key:string)=>parts.find(p=>p.type===key)?.value||'00',timestamp=`${stamp('year')}${stamp('month')}${stamp('day')}${stamp('hour')}${stamp('minute')}${stamp('second')}`,passwordValue=btoa(`${c.shortcode}${c.passkey}${timestamp}`);
+    const callbackUrl=`${Deno.env.get('SUPABASE_URL')}/functions/v1/nesthub-api/api/payments/mpesa/callback`;
+    const attempt=unwrap(await db.from('mpesa_stk_attempts').insert({property_id:propertyId,tenant_id:user.id,charge_id:chargeId,amount,phone,stk_timestamp:timestamp,status:'Initiating'}).select('id').single());check(attempt,'Could not start M-Pesa checkout.',500);
+    try{
+      const response=await fetch(`${base}/mpesa/stkpush/v1/processrequest`,{method:'POST',headers:{Authorization:`Bearer ${accessToken}`,'Content-Type':'application/json'},body:JSON.stringify({BusinessShortCode:c.shortcode,Password:passwordValue,Timestamp:timestamp,TransactionType:integration.transactionType,Amount:amount,PartyA:phone.slice(1),PartyB:c.shortcode,PhoneNumber:phone.slice(1),CallBackURL:callbackUrl,AccountReference:propertyId.slice(0,12),TransactionDesc:String(charge.description||'Rent').slice(0,13)}),signal:AbortSignal.timeout(20000)});
+      const data=await response.json().catch(()=>({}));check(response.ok&&data.ResponseCode==='0'&&data.CheckoutRequestID,'Safaricom did not accept the STK request.',502);
+      unwrap(await db.from('mpesa_stk_attempts').update({status:'Pending',checkout_request_id:data.CheckoutRequestID,merchant_request_id:data.MerchantRequestID,updated_at:new Date().toISOString()}).eq('id',attempt.id));
+      return {id:attempt.id,message:'M-Pesa prompt sent. Enter your M-Pesa PIN on your phone to approve it.',checkoutRequestId:data.CheckoutRequestID};
+    }catch(error){unwrap(await db.from('mpesa_stk_attempts').update({status:'Failed',updated_at:new Date().toISOString()}).eq('id',attempt.id));if(error instanceof HttpError)throw error;throw new HttpError(502,'Safaricom did not complete the STK request. Try again shortly.');}
+  }
+  if(path==='/api/payments/mpesa/status'&&req.method==='GET'){
+    const id=uuid(url.searchParams.get('id'));
+    let q=db.from('mpesa_stk_attempts').select('id,status,amount,receipt,updated_at').eq('id',id);
+    if(user.role==='tenant')q=q.eq('tenant_id',user.id);else check(['owner','manager'].includes(user.role),'Property access required.',403);
+    const attempt=unwrap(await q.maybeSingle());check(attempt,'Payment request not found.',404);
+    if(user.role!=='tenant'){const record=unwrap(await db.from('mpesa_stk_attempts').select('property_id').eq('id',id).single());check(record,'Payment request not found.',404);await ownedProperty(user,record.property_id);}
+    return attempt;
+  }
+    if(path.startsWith('/api/community')||path.startsWith('/api/communications'))return await communityRoutes(req,url,path,body,user,{db,check,unwrap,uuid,text,ownedProperty,rateLimit});
+    if(path==='/api/move-out-notices'&&req.method==='POST'){
+      check(user.role==='tenant'&&user.property_id,'Tenant access required.',403);
+      const assignmentId=uuid(body.assignmentId),intended=text(body.intendedMoveOut,'Move-out date',10),note=text(body.note,'Notice details',1500);
+      check(/^\d{4}-\d{2}-\d{2}$/.test(intended)&&!Number.isNaN(Date.parse(intended)),'Enter a valid move-out date.');
+      const earliest=new Date();earliest.setHours(0,0,0,0);earliest.setDate(earliest.getDate()+30);
+      check(intended>=earliest.toISOString().slice(0,10),'Give at least 30 days notice.');
+      const assignment=unwrap(await db.from('unit_assignments').select('id,property_id').eq('id',assignmentId).eq('tenant_id',user.id).eq('property_id',user.property_id).is('ended_at',null).maybeSingle());
+      check(assignment,'An active tenancy is required to submit a move-out notice.',409);
+      const existing=unwrap(await db.from('tenant_move_out_notices').select('id').eq('assignment_id',assignmentId).eq('status','Received').limit(1));
+      check(!existing?.length,'Your notice is already on file. Contact management through NestHub if you need to change it.',409);
+      const property=unwrap(await db.from('properties').select('name,payment_instructions,owner_id').eq('id',assignment.property_id).single());
+      check(property,'Property not found.',404);
+      const notice=unwrap(await db.from('tenant_move_out_notices').insert({property_id:assignment.property_id,assignment_id:assignment.id,tenant_id:user.id,intended_move_out:intended,note}).select('*').single());
+      const emailLine=String(property.payment_instructions||'').split(/\r?\n/).find((line:string)=>/^Property email:/i.test(line.trim()));
+      const destination=emailLine?.slice(emailLine.indexOf(':')+1).trim()||'';
+      let emailStatus='Not configured';
+      if(destination&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(destination))try{
+        let key=Deno.env.get('BREVO_API_KEY'),sender=Deno.env.get('RESET_EMAIL_FROM');
+        if(!key||!sender){const c=unwrap(await db.rpc('nesthub_email_configuration')) as Record<string,string>;key=key||c.nesthub_brevo_api_key;sender=sender||c.nesthub_reset_email_from;}
+        if(key&&sender){const response=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':key,'Content-Type':'application/json'},body:JSON.stringify({sender:{name:'NestHub · '+property.name,email:sender},to:[{email:destination}],subject:`Move-out notice received · ${property.name}`,textContent:`${user.full_name} submitted a move-out notice in NestHub. Intended date: ${intended}.\n\n${note}\n\nReview it in the property workspace.`}),signal:AbortSignal.timeout(12000)});const sent=await response.json().catch(()=>({}));emailStatus=response.ok&&sent.messageId?'Accepted':'Failed';}else emailStatus='Not configured';
+      }catch{emailStatus='Failed';}
+      unwrap(await db.from('tenant_move_out_notices').update({email_status:emailStatus}).eq('id',notice.id));
+      unwrap(await db.from('property_conversations').insert({property_id:assignment.property_id,author_id:user.id,recipient_id:user.id,channel:'Private',body:`Move-out notice submitted for ${intended}. Management can review it in NestHub.`}));
+      return {message:emailStatus==='Accepted'?'Notice saved in NestHub and email accepted by the property email provider.':'Notice saved in NestHub for management review.',emailStatus};
+    }
+    if(path==='/api/move-out-notices/review'&&req.method==='POST'){
+      check(['owner','manager'].includes(user.role),'Property management access required.',403);
+      const id=uuid(body.id),notice=unwrap(await db.from('tenant_move_out_notices').select('id,property_id').eq('id',id).maybeSingle());
+      check(notice,'Notice not found.',404);await ownedProperty(user,notice.property_id);
+      unwrap(await db.from('tenant_move_out_notices').update({status:'Reviewed',reviewed_at:new Date().toISOString(),reviewed_by:user.id}).eq('id',id));
+      return {message:'Move-out notice marked reviewed.'};
+    }
     if(path==='/api/repairs/photo/delete' && req.method==='POST') {
       const objectPath=unwrap(await db.rpc('remove_draft_repair_photo',{p_actor:user.id,p_photo:uuid(body.id)}));
       const removed=await db.storage.from('repair-photos').remove([objectPath]);
@@ -234,16 +421,28 @@ async function handle(req: Request) {
   }
   if(path === '/api/operations' && req.method === 'GET') {
     const owner=user.role==='owner',tenant=user.role==='tenant',maintenance=user.role==='maintenance';
+    if(tenant)unwrap(await db.rpc('apply_tenant_wallet_credits',{p_tenant:user.id}));
     const properties=unwrap(await (owner?db.from('properties').select('*').eq('owner_id',user.id):db.from('properties').select('*').eq('id',user.property_id||'00000000-0000-0000-0000-000000000000'))) || [];
     const ids=properties.map(p=>p.id);
-    const empty={properties,units:[],people:[],assignments:[],charges:[],payments:[],creditNotes:[],expenses:[],messages:[],repairs:[],photos:[],activity:[],self:publicUser(user)};
+    if(!tenant&&!maintenance&&ids.length){
+      const rules=unwrap(await db.from('utility_billing_rules').select('*').in('property_id',ids).eq('active',true).eq('billing_mode','fixed'))||[];
+      const month=new Date().toISOString().slice(0,7)+'-01';
+      for(const rule of rules){const assignment=unwrap(await db.from('unit_assignments').select('id,due_day').eq('unit_id',rule.unit_id).eq('tenant_id',rule.tenant_id).is('ended_at',null).maybeSingle());if(!assignment)continue;const day=String(Math.min(28,Number(assignment.due_day)||1)).padStart(2,'0');unwrap(await db.from('rental_charges').upsert({property_id:rule.property_id,tenant_id:rule.tenant_id,assignment_id:assignment.id,kind:rule.utility_type,description:`Monthly ${rule.utility_type} · ${month.slice(0,7)}`,amount:rule.monthly_amount,due_on:`${month.slice(0,7)}-${day}`,period:month},{onConflict:'assignment_id,kind,period',ignoreDuplicates:true}));}
+    }
+    const mpesaIntegrations=ids.length?unwrap(await db.from('property_mpesa_integrations').select('property_id,enabled,environment').in('property_id',ids))||[]:[];
+    const publicProperties=properties.map(p=>({...p,mpesa_configured:mpesaIntegrations.some(i=>i.property_id===p.id),mpesa_enabled:mpesaIntegrations.some(i=>i.property_id===p.id&&(i.enabled&&i.environment==='live'||i.environment==='sandbox')),mpesa_environment:mpesaIntegrations.find(i=>i.property_id===p.id)?.environment||null}));
+    const empty={properties:publicProperties,units:[],people:[],assignments:[],charges:[],payments:[],creditNotes:[],expenses:[],messages:[],repairs:[],photos:[],activity:[],walletCredits:[],moveOutNotices:[],self:publicUser(user)};
     if(!ids.length)return empty;
     async function list(table:string,select='*',filter?:[string,string]) {
       const out:Record<string,unknown>[]=[];
       for(let start=0;;start+=1000){let q=db.from(table).select(select).in('property_id',ids).order('id').range(start,start+999);if(filter)q=q.eq(filter[0],filter[1]);const rows=(unwrap(await q)||[]) as unknown as Record<string,unknown>[];out.push(...rows);if(rows.length<1000)break;}
       return out;
     }
-    const [units,people,assignments,charges,payments,creditNotes,expenses,messages,repairs,activity,settlements,billingRuns,workflowEvents]=await Promise.all([
+    async function tenantMessages(){
+      if(!tenant)return list('property_conversations');
+      return unwrap(await db.from('property_conversations').select('*').in('property_id',ids).or(`channel.in.(Group,Announcements),and(channel.eq.Private,recipient_id.eq.${user.id})`).order('id'))||[];
+    }
+    const [units,people,assignments,charges,payments,creditNotes,expenses,messages,repairs,activity,settlements,billingRuns,workflowEvents,moveOutNotices,walletCredits]=await Promise.all([
       list('workspace_records',maintenance?'id,title,property_id':'*',['category','units/inventory']),
         list('users',owner||user.role==='manager'?'id,full_name,role,property_id,email,phone':'id,full_name,role,property_id'),
       maintenance?[]:list('unit_assignments','*',tenant?['tenant_id',user.id]:undefined),
@@ -251,17 +450,19 @@ async function handle(req: Request) {
       maintenance?[]:list('rental_payments','*',tenant?['tenant_id',user.id]:undefined),
       maintenance?[]:list('rental_credit_notes','*',tenant?['tenant_id',user.id]:undefined),
       tenant||maintenance?[]:list('property_expenses'),
-        list('property_conversations'),
+        tenantMessages(),
       list('property_repairs','*',tenant?['tenant_id',user.id]:maintenance?['assigned_to',user.id]:undefined),
       tenant||maintenance?[]:list('property_activity'),
       maintenance?[]:list('deposit_settlements','*',tenant?['tenant_id',user.id]:undefined),
       owner?(unwrap(await db.from('billing_runs').select('*').in('property_id',ids).order('created_at',{ascending:false}).limit(30))||[]):[],
       owner?(unwrap(await db.from('workflow_events').select('*').in('property_id',ids).order('created_at',{ascending:false}).limit(100))||[]):[]
+      ,tenant?unwrap(await db.from('tenant_move_out_notices').select('*').in('property_id',ids).eq('tenant_id',user.id).order('created_at',{ascending:false}).limit(20))||[]:owner||user.role==='manager'?unwrap(await db.from('tenant_move_out_notices').select('*').in('property_id',ids).order('created_at',{ascending:false}).limit(100))||[]:[]
+      ,maintenance?[]:unwrap(await db.from('tenant_wallet_credits').select('id,property_id,tenant_id,amount,remaining,receipt,created_at').in('property_id',ids).match(tenant?{tenant_id:user.id}:{}) .gt('remaining',0).order('created_at',{ascending:false}).limit(500))||[]
     ]);
-      const visiblePhotos=(await list('repair_photos')).filter(photo=>photo.ready&&repairs.some(r=>r.id===photo.repair_id));
+      const visiblePhotos=repairs.length?unwrap(await db.from('repair_photos').select('*').in('repair_id',repairs.map(r=>r.id)).eq('ready',true).order('id'))||[]:[];
       const signed=visiblePhotos.length?unwrap(await db.storage.from('repair-photos').createSignedUrls(visiblePhotos.map(p=>String(p.object_path)),900)):[];
       return {...empty,units:tenant?units.filter(r=>assignments.some(a=>a.unit_id===r.id)):maintenance?units.filter(r=>repairs.some(a=>a.unit_id===r.id)):units,people:tenant?people.filter(p=>p.id===user.id||p.role!=='tenant'):maintenance?people.filter(p=>p.role!=='tenant'):people,
-        assignments,charges,payments,creditNotes,expenses,settlements,billingRuns,workflowEvents,messages:(tenant?messages.filter(m=>m.channel!=='Staff'&&(m.channel!=='Private'||m.recipient_id===user.id)):maintenance?messages.filter(m=>m.channel==='Staff'):messages).map(m=>({...m,author_name:people.find(p=>p.id===m.author_id)?.full_name||'Property team'})),repairs,photos:visiblePhotos.map(p=>({...p,url:signed?.find(s=>s.path===p.object_path)?.signedUrl||''})),activity};
+        assignments,charges,payments,creditNotes,expenses,settlements,billingRuns,workflowEvents,moveOutNotices,walletCredits,messages:(tenant?messages.filter(m=>m.channel!=='Staff'&&(m.channel!=='Private'||m.recipient_id===user.id)):maintenance?messages.filter(m=>m.channel==='Staff'):messages).map(m=>({...m,author_name:people.find(p=>p.id===m.author_id)?.full_name||'Property team'})),repairs,photos:visiblePhotos.map(p=>({...p,url:signed?.find(s=>s.path===p.object_path)?.signedUrl||''})),activity};
   }
   if (path.startsWith('/api/assignments')) {
     check(user.role === 'owner', 'Owner access required.', 403);
