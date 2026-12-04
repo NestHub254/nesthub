@@ -3,8 +3,14 @@ import {money} from './helpers.js';
 const pdfSafe=value=>String(value??'').normalize('NFKD').replace(/[^\x20-\x7E]/g,'?').replace(/[\\()]/g,'\\$&');
 
 function makePdf(lines){
+ const wrapped=lines.flatMap(([text,size,bold])=>{
+  if(!text)return [[text,size,bold]];
+  const limit=size>=20?48:size>=15?64:size>=11?78:100,words=String(text).split(/\s+/),out=[];let line='';
+  for(const word of words){if(line&&`${line} ${word}`.length>limit){out.push([line,size,bold]);line=word;}else line=line?`${line} ${word}`:word;}
+  if(line)out.push([line,size,bold]);return out;
+ });
  const commands=['BT'];let y=738;
- for(const [text,size,bold] of lines){
+ for(const [text,size,bold] of wrapped){
   commands.push(`/F${bold?2:1} ${size} Tf`);
   commands.push(`1 0 0 1 54 ${y} Tm (${pdfSafe(text)}) Tj`);y-=size>=20?38:26;
  }
