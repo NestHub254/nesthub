@@ -535,11 +535,33 @@ async function handle(req: Request) {
   }
   if (path === '/api/properties/mine' && req.method === 'GET') {
     check(user.role === 'owner', 'Owner access required.', 403);
-    return unwrap(await db.from('properties').select('id,name,address,owner_id').eq('owner_id', user.id).order('created_at'));
+    return unwrap(await db.from('properties').select('*').eq('owner_id', user.id).order('created_at'));
   }
   if (path === '/api/properties' && req.method === 'POST') {
     check(user.role === 'owner', 'Owner access required.', 403);
-    return unwrap(await db.from('properties').insert({ owner_id: user.id, name: text(body.name, 'Property name'), address: body.address ? text(body.address, 'Address') : null }).select('id,name,address,owner_id').single());
+    const ownershipMode=body.ownershipMode==='agency'?'agency':'individual';
+    if(ownershipMode==='agency')check(typeof body.agencyName==='string'&&body.agencyName.trim().length>1,'Enter the managing agency name.');
+    if(ownershipMode==='individual')check(typeof body.landlordName==='string'&&body.landlordName.trim().length>1,'Enter the property owner name.');
+    return unwrap(await db.from('properties').insert({
+      owner_id:user.id,name:text(body.name,'Property name'),address:body.address?text(body.address,'Address'):null,
+      property_email:body.propertyEmail?text(body.propertyEmail,'Property email'):null,ownership_mode:ownershipMode,
+      landlord_name:body.landlordName?text(body.landlordName,'Owner name'):null,landlord_email:body.landlordEmail?text(body.landlordEmail,'Owner email'):null,
+      agency_name:body.agencyName?text(body.agencyName,'Agency name'):null,agency_email:body.agencyEmail?text(body.agencyEmail,'Agency email'):null,
+      agency_phone:body.agencyPhone?text(body.agencyPhone,'Agency phone'):null,setup_complete:true,
+    }).select('*').single());
+  }
+  if(path==='/api/properties/profile'&&req.method==='PATCH'){
+    check(user.role==='owner','Only the property owner can edit its profile.',403);
+    const property=await ownedProperty(user,body.propertyId),ownershipMode=body.ownershipMode==='agency'?'agency':'individual';
+    if(ownershipMode==='agency')check(typeof body.agencyName==='string'&&body.agencyName.trim().length>1,'Enter the managing agency name.');
+    if(ownershipMode==='individual')check(typeof body.landlordName==='string'&&body.landlordName.trim().length>1,'Enter the property owner name.');
+    return unwrap(await db.from('properties').update({
+      name:text(body.name,'Property name'),address:body.address?text(body.address,'Address'):null,
+      property_email:body.propertyEmail?text(body.propertyEmail,'Property email'):null,ownership_mode:ownershipMode,
+      landlord_name:body.landlordName?text(body.landlordName,'Owner name'):null,landlord_email:body.landlordEmail?text(body.landlordEmail,'Owner email'):null,
+      agency_name:body.agencyName?text(body.agencyName,'Agency name'):null,agency_email:body.agencyEmail?text(body.agencyEmail,'Agency email'):null,
+      agency_phone:body.agencyPhone?text(body.agencyPhone,'Agency phone'):null,setup_complete:true,
+    }).eq('id',property.id).select('*').single());
   }
   if (path === '/api/users') {
     if (req.method === 'DELETE') {
