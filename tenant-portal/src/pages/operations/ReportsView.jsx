@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {money,sum,today} from './helpers.js';
 
 const groups={
@@ -85,9 +86,10 @@ export default function ReportsView({data,property,period,setPeriod,api,role='ow
   {report==='etims'&&<section className="op-panel"><label className="op-field"><span>Seller KRA PIN (written only to the downloaded file)</span><input value={sellerPin} onChange={e=>setSellerPin(e.target.value)} maxLength={20}/></label><p className="op-help">CSV uses the current operational fields. Confirm it against KRA’s current eTIMS BII template before upload; this export is not a direct eTIMS submission.</p></section>}
   <section className="op-panel op-report-print"><header><div><p className="op-eyebrow">{property.name.toUpperCase()} · {period}</p><h2>{title}</h2></div><span>{filteredRows.length} records</span></header>
    {filteredRows.length?<div className="op-report-table-wrap"><table className="op-report-table"><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{filteredRows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{typeof v==='number'&&/KES|amount|balance|rent|liability|payout|expense/i.test(headers[j])?money(v):String(v??'—')}</td>)}</tr>)}</tbody></table></div>:<p className="op-help">{rowsByReport.length?'No records match these filters.':'No records are available for this report and period.'}</p>}
-   <footer className="op-report-footer"><span><b>Nest</b><strong>Hub</strong> Property Management · © 2026</span><span>Version 1.0</span></footer>
+   <footer className="op-report-footer op-report-footer-screen"><span><b>Nest</b><strong>Hub</strong> Property Management · © 2026</span><span>Version 1.0</span></footer>
   </section>
   {['utilities','vacancy','repairs'].includes(report)&&<p className="op-help">Some detail depends on data currently recorded in NestHub. Vacancy duration and repair resolution cost are not stored yet, so those values are shown as unavailable rather than estimated.</p>}
   <p className="op-help op-report-export-note">CSV opens in Excel and other spreadsheet apps. PDF uses the browser print dialog; choose “Save as PDF”.</p>
+  {createPortal(<footer className="op-report-footer op-report-footer-print"><span><b>Nest</b><strong>Hub</strong> Property Management · © 2026</span><span>Version 1.0</span></footer>,document.body)}
  </div>;
 }
