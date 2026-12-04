@@ -97,8 +97,8 @@ async function handle(req: Request) {
   const path = url.pathname.replace(/^\/nesthub-api/, '').replace(/^\/functions\/v1\/nesthub-api/, '');
   if (req.method === 'GET' && path === '/api/health') return { status: 'ok' };
   let body: Record<string, unknown> = {};
-  if (req.method === 'POST') {
-    const maxBody=path==='/api/repairs/photo'||path==='/api/utilities/reading'?4300000:path==='/api/inspections'?4700000:path==='/api/community/profile'?1500000:path==='/api/communications/prepare'?60000:16384;
+  if (!['GET','HEAD','OPTIONS'].includes(req.method)) {
+    const maxBody=path==='/api/repairs/photo'||path==='/api/utilities/reading'?4300000:path==='/api/inspections'?4700000:path==='/api/properties/media'?2400000:path==='/api/community/profile'?1500000:path==='/api/communications/prepare'?60000:16384;
     check(Number(req.headers.get('content-length') || 0) < maxBody, 'Request is too large.', 413);
     const raw = await req.text();
     check(raw.length < maxBody, 'Request is too large.', 413);
@@ -453,7 +453,7 @@ async function handle(req: Request) {
     }
     const mpesaIntegrations=ids.length?unwrap(await db.from('property_mpesa_integrations').select('property_id,enabled,environment').in('property_id',ids))||[]:[];
     const publicProperties=properties.map(p=>({...p,mpesa_configured:mpesaIntegrations.some(i=>i.property_id===p.id),mpesa_enabled:mpesaIntegrations.some(i=>i.property_id===p.id&&(i.enabled&&i.environment==='live'||i.environment==='sandbox')),mpesa_environment:mpesaIntegrations.find(i=>i.property_id===p.id)?.environment||null}));
-    const empty={properties:publicProperties,units:[],people:[],assignments:[],charges:[],payments:[],creditNotes:[],expenses:[],messages:[],repairs:[],photos:[],activity:[],walletCredits:[],moveOutNotices:[],self:publicUser(user)};
+    const empty={properties:publicProperties,units:[],people:[],assignments:[],charges:[],payments:[],creditNotes:[],expenses:[],messages:[],repairs:[],photos:[],propertyMedia:[],activity:[],walletCredits:[],moveOutNotices:[],self:publicUser(user)};
     if(!ids.length)return empty;
     async function list(table:string,select='*',filter?:[string,string]) {
       const out:Record<string,unknown>[]=[];
@@ -464,7 +464,7 @@ async function handle(req: Request) {
       if(!tenant)return list('property_conversations');
       return unwrap(await db.from('property_conversations').select('*').in('property_id',ids).or(`channel.in.(Group,Announcements),and(channel.eq.Private,recipient_id.eq.${user.id})`).order('id'))||[];
     }
-    const [units,people,assignments,charges,payments,creditNotes,expenses,messages,repairs,activity,settlements,billingRuns,workflowEvents,moveOutNotices,walletCredits]=await Promise.all([
+    const [units,people,assignments,charges,payments,creditNotes,expenses,messages,repairs,activity,settlements,billingRuns,workflowEvents,moveOutNotices,walletCredits,propertyMedia]=await Promise.all([
       list('workspace_records',maintenance?'id,title,property_id':'*',['category','units/inventory']),
         list('users',owner||user.role==='manager'?'id,full_name,role,property_id,email,phone':'id,full_name,role,property_id'),
       maintenance?[]:list('unit_assignments','*',tenant?['tenant_id',user.id]:undefined),
@@ -480,11 +480,35 @@ async function handle(req: Request) {
       owner?(unwrap(await db.from('workflow_events').select('*').in('property_id',ids).order('created_at',{ascending:false}).limit(100))||[]):[]
       ,tenant?unwrap(await db.from('tenant_move_out_notices').select('*').in('property_id',ids).eq('tenant_id',user.id).order('created_at',{ascending:false}).limit(20))||[]:owner||user.role==='manager'?unwrap(await db.from('tenant_move_out_notices').select('*').in('property_id',ids).order('created_at',{ascending:false}).limit(100))||[]:[]
       ,maintenance?[]:unwrap(await db.from('tenant_wallet_credits').select('id,property_id,tenant_id,amount,remaining,receipt,created_at').in('property_id',ids).match(tenant?{tenant_id:user.id}:{}) .gt('remaining',0).order('created_at',{ascending:false}).limit(500))||[]
+      ,maintenance?[]:list('property_media')
     ]);
       const visiblePhotos=repairs.length?unwrap(await db.from('repair_photos').select('*').in('repair_id',repairs.map(r=>r.id)).eq('ready',true).order('id'))||[]:[];
       const signed=visiblePhotos.length?unwrap(await db.storage.from('repair-photos').createSignedUrls(visiblePhotos.map(p=>String(p.object_path)),900)):[];
+      const visiblePropertyMedia=tenant?propertyMedia.filter((m:any)=>!m.unit_id||assignments.some((a:any)=>a.unit_id===m.unit_id)):propertyMedia;
+      const mediaSigned=visiblePropertyMedia.length?unwrap(await db.storage.from('repair-photos').createSignedUrls(visiblePropertyMedia.map((m:any)=>String(m.object_path)),900)):[];
       return {...empty,units:tenant?units.filter(r=>assignments.some(a=>a.unit_id===r.id)):maintenance?units.filter(r=>repairs.some(a=>a.unit_id===r.id)):units,people:tenant?people.filter(p=>p.id===user.id||p.role!=='tenant'):maintenance?people.filter(p=>p.role!=='tenant'):people,
-        assignments,charges,payments,creditNotes,expenses,settlements,billingRuns,workflowEvents,moveOutNotices,walletCredits,messages:(tenant?messages.filter(m=>m.channel!=='Staff'&&(m.channel!=='Private'||m.recipient_id===user.id)):maintenance?messages.filter(m=>m.channel==='Staff'):messages).map(m=>({...m,author_name:people.find(p=>p.id===m.author_id)?.full_name||'Property team'})),repairs,photos:visiblePhotos.map(p=>({...p,url:signed?.find(s=>s.path===p.object_path)?.signedUrl||''})),activity};
+        assignments,charges,payments,creditNotes,expenses,settlements,billingRuns,workflowEvents,moveOutNotices,walletCredits,propertyMedia:visiblePropertyMedia.map((m:any)=>({...m,url:mediaSigned?.find((s:any)=>s.path===m.object_path)?.signedUrl||''})),messages:(tenant?messages.filter(m=>m.channel!=='Staff'&&(m.channel!=='Private'||m.recipient_id===user.id)):maintenance?messages.filter(m=>m.channel==='Staff'):messages).map(m=>({...m,author_name:people.find(p=>p.id===m.author_id)?.full_name||'Property team'})),repairs,photos:visiblePhotos.map(p=>({...p,url:signed?.find(s=>s.path===p.object_path)?.signedUrl||''})),activity};
+  }
+  if(path==='/api/properties/media'&&req.method==='POST'){
+    check(['owner','manager'].includes(user.role),'Property management access required.',403);
+    const propertyId=uuid(body.propertyId),property=await ownedProperty(user,propertyId);
+    if(body.action==='delete'){
+      const record=unwrap(await db.from('property_media').select('id,object_path').eq('id',uuid(body.id)).eq('property_id',property.id).maybeSingle());
+      check(record,'Property photo not found.',404);
+      unwrap(await db.from('property_media').delete().eq('id',record.id).eq('property_id',property.id));
+      const removed=await db.storage.from('repair-photos').remove([record.object_path]);if(removed.error)console.error('Property media storage cleanup needed.');
+      return {message:'Property photo removed.'};
+    }
+    const unitId=body.unitId?uuid(body.unitId):null;
+    if(unitId)check(unwrap(await db.from('workspace_records').select('id').eq('id',unitId).eq('property_id',property.id).eq('category','units/inventory').maybeSingle()),'Choose a room in this property.',404);
+    const encoded=String(body.image||''),match=encoded.match(/^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+    check(match,'Choose a JPEG, PNG or WebP photo.');
+    const bytes=Uint8Array.from(atob(match[1]),c=>c.charCodeAt(0));check(bytes.length<=1700000,'This image is too large. Choose a smaller photo.');
+    const path=`property-gallery/${property.id}/${unitId||'building'}/${crypto.randomUUID()}.jpg`;
+    const saved=await db.storage.from('repair-photos').upload(path,bytes,{contentType:'image/jpeg',upsert:false});if(saved.error)throw new HttpError(500,'Could not save this property photo.');
+    const rowResult=await db.from('property_media').insert({property_id:property.id,unit_id:unitId,object_path:path,caption:typeof body.caption==='string'?body.caption.trim().slice(0,120):'',created_by:user.id}).select('*').single();
+    if(rowResult.error){await db.storage.from('repair-photos').remove([path]);throw rowResult.error;}
+    return {message:'Property photo added.',photo:rowResult.data};
   }
   if (path.startsWith('/api/assignments')) {
     check(user.role === 'owner', 'Owner access required.', 403);
@@ -607,7 +631,7 @@ Deno.serve(async req => {
   const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Vary': 'Origin' });
   if (origins.has(origin)) headers.set('Access-Control-Allow-Origin', origin);
   headers.set('Access-Control-Allow-Headers', 'authorization,content-type,apikey,x-client-info');
-  headers.set('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  headers.set('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
   if (origin && !origins.has(origin)) return new Response(JSON.stringify({ error: 'Origin not allowed.' }), { status: 403, headers });
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   try { return new Response(JSON.stringify(await handle(req)), { headers }); }

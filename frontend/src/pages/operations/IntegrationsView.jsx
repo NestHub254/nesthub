@@ -1,9 +1,10 @@
 import {useEffect,useState} from 'react';
 import {Link2,Smartphone,Landmark,Mail,ShieldAlert,LockKeyhole} from 'lucide-react';
 import {Field} from './ActionForm.jsx';
+import PropertyMedia from './PropertyMedia.jsx';
 import {emptyPaymentDetails,parsePaymentDetails,serializePaymentDetails,visiblePaymentMethods} from './paymentIntegrations.js';
 
-export default function IntegrationsView({property,doAction,busy,api,onRefresh}){
+export default function IntegrationsView({property,doAction,busy,api,onRefresh,propertyMedia=[]}){
  const [form,setForm]=useState(()=>parsePaymentDetails(property?.payment_instructions||''));
  const [profile,setProfile]=useState(()=>({name:property?.name||'',address:property?.address||'',propertyEmail:property?.property_email||'',ownershipMode:property?.ownership_mode||'individual',landlordName:property?.landlord_name||'',landlordEmail:property?.landlord_email||'',agencyName:property?.agency_name||'',agencyEmail:property?.agency_email||'',agencyPhone:property?.agency_phone||''}));
  const [savingProfile,setSavingProfile]=useState(false),[profileMessage,setProfileMessage]=useState('');
@@ -22,7 +23,7 @@ export default function IntegrationsView({property,doAction,busy,api,onRefresh})
   if(!ok)setError('Could not save payment details.');
  }
  if(!property)return null;
- return <form className="op-integrations" onSubmit={save}>
+ return <><form className="op-integrations" onSubmit={save}>
   <div className="op-money-intro"><Link2 size={32}/><div><h2>Property integrations</h2><p>Configure the payment details and collection options for this property. M-Pesa credentials are sent to NestHub’s server and stored encrypted in Supabase Vault.</p></div></div>
   <section className="op-panel"><header><h2>Property profile & ownership</h2><span>{property.setup_complete?'Profile saved':'Complete setup'}</span></header><div className="op-integrations-body"><p className="op-help">This information identifies the property on owner statements and branded reports. Register units under Units & homes after saving.</p><div className="op-form-grid"><Field label="Property name"><input value={profile.name} onChange={e=>setProfile({...profile,name:e.target.value})} required maxLength={255}/></Field><Field label="Location / address"><input value={profile.address} onChange={e=>setProfile({...profile,address:e.target.value})} required maxLength={255}/></Field><Field label="Property contact email"><input type="email" value={profile.propertyEmail} onChange={e=>setProfile({...profile,propertyEmail:e.target.value})}/></Field><Field label="Ownership / management"><select value={profile.ownershipMode} onChange={e=>setProfile({...profile,ownershipMode:e.target.value})}><option value="individual">Individually owned</option><option value="agency">Managed by an agency</option></select></Field>{profile.ownershipMode==='agency'?<><Field label="Agency name"><input value={profile.agencyName} onChange={e=>setProfile({...profile,agencyName:e.target.value})} required maxLength={255}/></Field><Field label="Agency email"><input type="email" value={profile.agencyEmail} onChange={e=>setProfile({...profile,agencyEmail:e.target.value})}/></Field><Field label="Agency phone"><input type="tel" value={profile.agencyPhone} onChange={e=>setProfile({...profile,agencyPhone:e.target.value})}/></Field></>:null}<Field label={profile.ownershipMode==='agency'?'Landlord / client name':'Property owner name'}><input value={profile.landlordName} onChange={e=>setProfile({...profile,landlordName:e.target.value})} required maxLength={255}/></Field><Field label="Owner contact email"><input type="email" value={profile.landlordEmail} onChange={e=>setProfile({...profile,landlordEmail:e.target.value})}/></Field></div>{profileMessage&&<p className="op-notice" role="status">{profileMessage}</p>}<button type="button" className="op-btn primary" disabled={savingProfile||busy} onClick={async()=>{setProfileMessage('');setSavingProfile(true);try{await api('/api/properties/profile',{method:'PATCH',body:JSON.stringify({...profile,propertyId:property.id})});setProfileMessage('Property profile saved.');await onRefresh?.();}catch(e){setProfileMessage(e.message||'Could not save property profile.');}finally{setSavingProfile(false);}}}>{savingProfile?'Saving profile…':'Save property profile'}</button></div></section>
   <section className="op-panel"><header><h2><Mail size={16}/> Property contact</h2></header><div className="op-integrations-body">
@@ -53,7 +54,7 @@ export default function IntegrationsView({property,doAction,busy,api,onRefresh})
   </div></section>
   {error&&<p className="op-error" role="alert">{error}</p>}
   <div className="op-section-actions"><button className="op-btn primary" disabled={busy}>{busy?'Saving…':'Save tenant payment methods'}</button><button className="op-btn" type="button" disabled={busy} onClick={()=>setForm(parsePaymentDetails(property.payment_instructions||'')||emptyPaymentDetails)}>Reset</button></div>
- </form>;
+ </form><PropertyMedia items={propertyMedia} property={property} api={api} onRefresh={onRefresh} canManage/></>;
 }
 
 export function PaymentMethodCards({property}){
