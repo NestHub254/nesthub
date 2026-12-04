@@ -10,7 +10,7 @@ export default function ResidentTools({api,property,tenant,management,units,tena
  const [photo,setPhoto]=useState('');
  return <div className="op-integrations-body">
   {error&&<p className="op-error" role="alert">{error}</p>}{notice&&<p className="op-notice" role="status">{notice}</p>}
-  {management&&<section className="op-panel"><header><h2>Recurring utility billing</h2></header><p className="op-help">Set a fixed monthly charge or a meter rate for a currently occupied unit.</p>
+  {management&&<section className="op-panel"><header><h2>Recurring utility billing</h2></header><p className="op-help">Fixed utility bills are generated daily for occupied units. Metered bills use a new reading and photo each month.</p>
    <form onSubmit={e=>submit(e,'/api/utilities/rules',{...rule,propertyId:property.id,amount:Number(rule.amount),rate:Number(rule.rate)})} className="op-integrations-body">
     <label className="op-field"><span>Occupied unit</span><select required value={rule.unitId} onChange={e=>{const unitId=e.target.value;setRule(r=>({...r,unitId,tenantId:active.find(a=>a.unit_id===unitId)?.tenant_id||''}));}}><option value="">Select unit</option>{units.filter(u=>active.some(a=>a.unit_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.title}</option>)}</select></label>
     <label className="op-field"><span>Resident</span><select required value={rule.tenantId} onChange={e=>setRule(r=>({...r,tenantId:e.target.value}))}><option value="">Select resident</option>{tenants.map(t=><option key={t.id} value={t.id}>{t.full_name}</option>)}</select></label>
