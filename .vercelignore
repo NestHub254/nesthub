@@ -1,0 +1,14 @@
+backend/
+tenant-portal/
+supabase/
+scripts/
+.github/
+.vscode/
+**/node_modules/
+**/dist/
+**/.env*
+**/.vercel/
+.recovery-test*
+.operations-test-ids.json
+tmp/
+output/

@@ -45,6 +45,8 @@ body{
   -webkit-font-smoothing:antialiased;
   overflow-x:hidden;
 }
+.lp-founder{max-width:720px;margin:0 auto;text-align:left;padding:0 24px}
+.lp-founder .lp-section-title{margin:12px 0 16px}
 img{ max-width:100%; display:block; }
 a{ text-decoration:none; color:inherit; }
 ul{ list-style:none; }

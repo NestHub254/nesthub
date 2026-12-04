@@ -222,13 +222,12 @@ export default function Landing() {
           <span className="lp-hero-blob lp-hero-blob-b" />
 
           <div className="lp-hero-copy reveal" data-reveal="left">
-            <div className="lp-eyebrow">Property Management • Reimagined</div>
+            <div className="lp-eyebrow">Built in Nairobi for Kenyan landlords</div>
             <h1>Manage every <span>property</span> without the paperwork.</h1>
             <p className="lp-lead">
-              NestHub is a modern rental management platform built for property owners,
-              apartments, hostels, gated communities, and property management companies.
-              Collect rent, manage tenants, assign maintenance, and run every property
-              from one beautiful dashboard.
+              NestHub is a rental workspace for Kenyan owners, apartments, hostels, gated
+              communities and agencies. Tenants pay by M-Pesa or bank transfer, submit the
+              reference, and you confirm it. Repairs, units and messages stay in one place.
             </p>
             <div className="lp-hero-actions">
               <Link to="/register" className="lp-btn lp-btn-solid lp-btn-lg">
@@ -266,8 +265,8 @@ export default function Landing() {
             <div className="lp-floating-card">
               <span className="lp-floating-ring"><CheckCircle2 size={18} /></span>
               <div>
-                <h4>98%</h4>
-                <span>Occupancy rate</span>
+                <h4>Nairobi</h4>
+                <span>Built for Kenyan rentals</span>
               </div>
             </div>
           </div>
@@ -343,22 +342,35 @@ export default function Landing() {
             />
             <span className="lp-dashboard-note">Illustrative dashboard · sample figures</span>
             <div className="lp-dashboard-card large card-revenue">
-              <h5>Monthly revenue</h5>
-              <h2>KES 4.8M</h2>
+              <h5>Workspace</h5>
+              <h2>Live bills</h2>
               <div className="lp-mini-chart">
                 <span></span><span></span><span></span><span></span><span></span><span></span>
               </div>
             </div>
             <div className="lp-dashboard-card small card-occupancy">
-              <h5>Occupancy</h5>
+              <h5>Payments</h5>
               <div className="lp-progress"><span></span></div>
-              <p>94% occupied</p>
+              <p>M-Pesa reference + confirm</p>
             </div>
             <div className="lp-dashboard-card small card-maintenance">
-              <h5>Maintenance</h5>
-              <h2>21</h2>
-              <p>Open tickets</p>
+              <h5>Repairs</h5>
+              <h2>Tracked</h2>
+              <p>From report to verified</p>
             </div>
+          </div>
+        </section>
+
+        <section className="lp-section lp-section-muted">
+          <div className="lp-founder">
+            <div className="lp-eyebrow">Founder’s note</div>
+            <h2 className="lp-section-title">From Mark Mutuku Kyalo</h2>
+            <p className="lp-lead lp-lead-left">
+              NestHub started in Nairobi because this is how Kenyan buildings actually run:
+              Paybill and Till numbers, caretakers on WhatsApp, and owners who need a clear
+              record of what came in. We show the real product — reference tracking, repair
+              photos, tenant accounts — not inflated property or tenant counts.
+            </p>
           </div>
         </section>
 
