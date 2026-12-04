@@ -23,7 +23,7 @@ const columns={
  expenses:['Date','Category','Description','Supplier','Reference','Status','Amount (KES)'],
  deposits:['Tenant','Unit','Deposit billed (KES)','Paid (KES)','Refund / deduction (KES)','Liability (KES)'],
  remittance:['Description','Amount (KES)'],
- etims:['Invoice number','Invoice date','Description','Unit price (KES)','Quantity','Amount (KES)'],
+ etims:['Seller KRA PIN','Invoice number','Invoice date','Description','Unit price (KES)','Quantity','Amount (KES)'],
  statement:['Date','Entry','Description / reference','Balance impact (KES)','Status'],
  vacancy:['Unit','Monthly rent estimate (KES)','Vacancy duration','Estimated rent lost'],
  leases:['Tenant','Unit','Lease start','Lease end','Days to expiry'],
@@ -36,7 +36,7 @@ function csvCell(v){return typeof v==='number'&&Number.isFinite(v)?String(v):`"$
 function download(rows,name){const content='\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),url=URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
 export default function ReportsView({data,property,period,setPeriod,api}){
- const [group,setGroup]=useState(Object.keys(groups)[0]),[report,setReport]=useState('rent-roll'),[feePct,setFeePct]=useState('10');
+ const [group,setGroup]=useState(Object.keys(groups)[0]),[report,setReport]=useState('rent-roll'),[feePct,setFeePct]=useState('10'),[sellerPin,setSellerPin]=useState('');
  const [residentData,setResidentData]=useState({readings:[],inspections:[]}),[selectedTenant,setSelectedTenant]=useState('');
  useEffect(()=>{let live=true;api?.('/api/resident-tools').then(v=>{if(live)setResidentData(v||{readings:[],inspections:[]});}).catch(()=>{});return()=>{live=false;};},[api,property.id]);
  const properties=data.properties.filter(p=>p.id===property.id),ids=new Set(properties.map(p=>p.id));
@@ -58,7 +58,7 @@ export default function ReportsView({data,property,period,setPeriod,api}){
    repairs:repairs.filter(r=>!r.created_at||r.created_at.startsWith(period)).map(r=>[r.created_at?.slice(0,10)||'',r.title||'',r.category||'',r.status||'',tenants.get(r.assigned_to)?.full_name||'',r.updated_at?.slice(0,10)||'']),
    staff:(events.length?events:activity).filter(e=>!e.created_at||e.created_at.startsWith(period)).map(e=>[e.created_at?new Date(e.created_at).toLocaleString():'',tenants.get(e.actor_id)?.full_name||'Management',e.action||e.description||'',e.entity_type||e.record_type||'',e.reason||'']),
    audit:events.filter(e=>!e.created_at||e.created_at.startsWith(period)).map(e=>[e.created_at?new Date(e.created_at).toLocaleString():'',tenants.get(e.actor_id)?.full_name||'Management',e.action||'',`${e.entity_type||'record'} ${e.entity_id||''}`,e.reason||'']),
-   etims:charges.filter(c=>c.due_on?.startsWith(period)&&c.kind!=='Deposit').map(c=>[`NH-${String(c.id).replaceAll('-','').slice(0,16)}`,c.created_at?.slice(0,10)||c.due_on,c.description,Number(c.amount),1,Number(c.amount)]),
+   etims:charges.filter(c=>c.due_on?.startsWith(period)&&c.kind!=='Deposit').map(c=>[sellerPin,`NH-${String(c.id).replaceAll('-','').slice(0,16)}`,c.created_at?.slice(0,10)||c.due_on,c.description,Number(c.amount),1,Number(c.amount)]),
    statement:(()=>{const t=people.find(p=>p.id===(selectedTenant||people.find(x=>x.role==='tenant')?.id));if(!t)return [];const start=`${period}-01`,end=new Date(Date.UTC(Number(period.slice(0,4)),Number(period.slice(5,7)),0)).toISOString().slice(0,10),tc=charges.filter(c=>c.tenant_id===t.id&&c.due_on<=end),tp=payments.filter(p=>p.tenant_id===t.id&&p.paid_on<=end&&p.status==='Confirmed'),tn=credits.filter(n=>n.tenant_id===t.id&&n.created_at.slice(0,10)<=end),opening=sum(tc.filter(c=>c.due_on<start).map(c=>Number(c.amount)))-sum(tp.filter(p=>p.paid_on<start).map(p=>Number(p.amount)))-sum(tn.filter(n=>n.created_at.slice(0,10)<start).map(n=>Number(n.amount))),rows=tc.filter(c=>c.due_on>=start).map(c=>[c.due_on,'Bill',c.description,Number(c.amount),'Billed']).concat(tp.filter(p=>p.paid_on>=start).map(p=>[p.paid_on,'Payment',`${p.method} · ${p.reference}`,-Number(p.amount),'Confirmed']),credits.filter(n=>n.tenant_id===t.id&&n.created_at.slice(0,10)>=start&&n.created_at.slice(0,10)<=end).map(n=>[n.created_at.slice(0,10),'Credit note',n.reason,-Number(n.amount),'Applied'])).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));return [['', 'Opening balance','Brought forward',opening,'Opening'],...rows,['','Closing balance','Balance at period end',opening+sum(rows.map(r=>r[3])),'Closing']];})(),
   };
   if(report==='remittance'){
@@ -66,7 +66,7 @@ export default function ReportsView({data,property,period,setPeriod,api}){
    return [['Rent & operating collections',collected],['Expenses paid',-paidExpenses],['Management fee ('+fee+'%)',-feeAmount],['Net remittance estimate',collected-paidExpenses-feeAmount]];
   }
   return asRows[report]||[];
- },[report,units,active,tenants,charges,confirmed,credits,period,expenses,assignments,repairs,events,activity,data.settlements,unitMap,feePct,residentData,selectedTenant,people,payments]);
+ },[report,units,active,tenants,charges,confirmed,credits,period,expenses,assignments,repairs,events,activity,data.settlements,unitMap,feePct,residentData,selectedTenant,people,payments,sellerPin]);
  const headers=columns[report],title=Object.values(groups).flat().find(x=>x[0]===report)?.[1]||'Report';
  const exportRows=[['NestHub · '+property.name],['Location',property.address||''],['Report',title],['Period',period],[],headers,...rowsByReport];
  const categories=Object.keys(groups);
@@ -77,7 +77,7 @@ export default function ReportsView({data,property,period,setPeriod,api}){
   <div className="op-report-submodules">{groups[group].map(([id,label])=><button key={id} className={report===id?'active':''} onClick={()=>setReport(id)}>{label}</button>)}</div>
   {report==='remittance'&&<section className="op-panel"><label className="op-field"><span>Management fee %</span><input type="number" min="0" max="100" step="0.1" value={feePct} onChange={e=>setFeePct(e.target.value)}/></label><p className="op-help">Estimate from confirmed collections and paid expenses. This report does not initiate a landlord payout.</p></section>}
   {report==='statement'&&<section className="op-panel"><label className="op-field"><span>Tenant</span><select value={selectedTenant} onChange={e=>setSelectedTenant(e.target.value)}><option value="">Select a tenant</option>{people.filter(p=>p.role==='tenant').map(t=><option key={t.id} value={t.id}>{t.full_name}</option>)}</select></label></section>}
-  {report==='etims'&&<p className="op-help">CSV uses the current operational fields. Confirm it against KRA’s current eTIMS BII template before upload; this export is not a direct eTIMS submission.</p>}
+  {report==='etims'&&<section className="op-panel"><label className="op-field"><span>Seller KRA PIN (written only to the downloaded file)</span><input value={sellerPin} onChange={e=>setSellerPin(e.target.value)} maxLength={20}/></label><p className="op-help">CSV uses the current operational fields. Confirm it against KRA’s current eTIMS BII template before upload; this export is not a direct eTIMS submission.</p></section>}
   <section className="op-panel op-report-print"><header><div><p className="op-eyebrow">{property.name.toUpperCase()} · {period}</p><h2>{title}</h2></div><span>{rowsByReport.length} records</span></header>
    {rowsByReport.length?<div className="op-report-table-wrap"><table className="op-report-table"><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rowsByReport.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{typeof v==='number'&&/KES|amount|balance|rent|liability|payout|expense/i.test(headers[j])?money(v):String(v??'—')}</td>)}</tr>)}</tbody></table></div>:<p className="op-help">No records match this report and period.</p>}
   </section>
