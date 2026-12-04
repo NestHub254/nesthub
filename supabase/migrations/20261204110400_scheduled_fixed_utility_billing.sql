@@ -17,6 +17,7 @@ begin
  join public.unit_assignments a on a.unit_id=r.unit_id and a.tenant_id=r.tenant_id
  where r.property_id=p_property and r.active and r.billing_mode='fixed'
    and a.ended_at is null and a.starts_on<=p_date
+   and (a.ends_on is null or a.ends_on>=p_date)
  on conflict(assignment_id,kind,period) do nothing;
  get diagnostics created_count=row_count;
  return created_count;
