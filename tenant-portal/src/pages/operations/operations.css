@@ -82,7 +82,8 @@
 @media(max-width:950px){.op-app-footer{left:205px}}
 
 /* Shared page alignment: keep disclosures, content and card copy on one grid. */
-.op-panel>p:not(.op-help){padding-inline:24px}
+.op-panel>p{padding-inline:24px}
+.op-panel>.op-section-actions{padding-inline:24px}
 .op-panel>details>summary{padding:20px 24px;list-style-position:inside;cursor:pointer}
 .op-panel>details>p{padding:6px 24px}
 .op-deposit-grid>.op-panel>p{padding:10px 24px;margin:0;line-height:1.5;color:var(--op-muted)}

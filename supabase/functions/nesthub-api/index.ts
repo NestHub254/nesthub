@@ -225,7 +225,9 @@ async function handle(req: Request) {
       return session(user);
     }
     const user = unwrap(await db.from('users').select('*').eq('email', address).maybeSingle());
-    check(user && !user.removed_at && await bcrypt.compare(pass, user.password_hash), 'Incorrect email or password.', 401);
+    check(user, 'Incorrect email or password.', 401);
+    check(!user.removed_at, 'This staff account is no longer active. Contact the property owner.', 403);
+    check(await bcrypt.compare(pass, user.password_hash), 'Incorrect email or password.', 401);
     if (body.portal) check((body.portal === 'tenant') === (user.role === 'tenant'), 'Please use the portal for your account.', 403);
     return session(user);
   }
@@ -466,7 +468,7 @@ async function handle(req: Request) {
     }
     const [units,people,assignments,charges,payments,creditNotes,expenses,messages,repairs,activity,settlements,billingRuns,workflowEvents,moveOutNotices,walletCredits,propertyMedia]=await Promise.all([
       list('workspace_records',maintenance?'id,title,property_id':'*',['category','units/inventory']),
-        list('users',owner||user.role==='manager'?'id,full_name,role,property_id,email,phone':'id,full_name,role,property_id'),
+        list('users',owner||user.role==='manager'?'id,full_name,role,property_id,email,phone,removed_at':'id,full_name,role,property_id'),
       maintenance?[]:list('unit_assignments','*',tenant?['tenant_id',user.id]:undefined),
       maintenance?[]:list('rental_charges','*',tenant?['tenant_id',user.id]:undefined),
       maintenance?[]:list('rental_payments','*',tenant?['tenant_id',user.id]:undefined),
@@ -603,7 +605,7 @@ async function handle(req: Request) {
     const propertyId = user.role === 'manager' ? user.property_id : req.method === 'GET' ? url.searchParams.get('propertyId') : body.propertyId;
     if (req.method === 'GET' && !propertyId) return [];
     await ownedProperty(user, propertyId);
-    if (req.method === 'GET') return (unwrap(await db.from('users').select('id,full_name,email,role,property_id,removed_at').eq('property_id', propertyId)) || []).map(publicUser);
+    if (req.method === 'GET') return (unwrap(await db.from('users').select('id,full_name,email,role,property_id,removed_at').eq('property_id', propertyId).is('removed_at', null)) || []).map(publicUser);
     if (req.method === 'POST') {
       check(['tenant','manager','maintenance'].includes(String(body.role)), 'Choose a tenant, reception or maintenance role.');
       check(user.role === 'owner' || body.role === 'tenant', 'Reception can create tenant accounts only.', 403);
