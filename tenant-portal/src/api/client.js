@@ -7,9 +7,13 @@ const SESSION_KEY = 'nesthub_tenant_session';
 
 export async function api(path, options = {}) {
   const session = getSession();
+  // The initial workspace read fans out to several database queries and can
+  // exceed three seconds on a cold API start. Give that read room to finish;
+  // keep short deadlines for interactive writes and smaller endpoints.
+  const timeout = path === '/api/operations' || path.startsWith('/api/operations?') ? 10000 : 3000;
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
-    signal: options.signal || AbortSignal.timeout(3000),
+    signal: options.signal || AbortSignal.timeout(timeout),
     headers: {
       'Content-Type': 'application/json',
       ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),

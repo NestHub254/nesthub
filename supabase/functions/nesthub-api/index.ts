@@ -62,6 +62,14 @@ async function currentUser(req: Request): Promise<Account> {
   check(record, 'Your session expired. Please log in again.', 401);
   const user = unwrap(await db.from('users').select('*').eq('id', record.user_id).maybeSingle());
   check(user, 'Please log in again.', 401);
+  // A tenant's active lease is the authoritative property link. Older or
+  // manually repaired accounts can have a null users.property_id even though
+  // their active unit assignment is valid; resolve it for this request so the
+  // tenant portal does not appear unassigned.
+  if (user.role === 'tenant' && !user.property_id) {
+    const assignment = unwrap(await db.from('unit_assignments').select('property_id').eq('tenant_id', user.id).is('ended_at', null).maybeSingle());
+    if (assignment?.property_id) user.property_id = assignment.property_id;
+  }
   return user as Account;
 }
 async function ownedProperty(user: Account, propertyId: unknown) {
@@ -432,7 +440,9 @@ async function handle(req: Request) {
   }
   if(path === '/api/operations' && req.method === 'GET') {
     const owner=user.role==='owner',tenant=user.role==='tenant',maintenance=user.role==='maintenance';
-    if(tenant)unwrap(await db.rpc('apply_tenant_wallet_credits',{p_tenant:user.id}));
+    // Applying credits locks wallet rows. Do it for initial loads / explicit
+    // refreshes, never for the tenant portal's frequent background polls.
+    if(tenant&&url.searchParams.get('applyCredits')==='1')unwrap(await db.rpc('apply_tenant_wallet_credits',{p_tenant:user.id}));
     const properties=unwrap(await (owner?db.from('properties').select('*').eq('owner_id',user.id):db.from('properties').select('*').eq('id',user.property_id||'00000000-0000-0000-0000-000000000000'))) || [];
     const ids=properties.map(p=>p.id);
     if(!tenant&&!maintenance&&ids.length){
