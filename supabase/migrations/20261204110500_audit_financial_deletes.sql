@@ -24,7 +24,7 @@ begin
  end if;
  insert into public.workflow_events(property_id,actor_id,entity_type,entity_id,action,before_data,after_data,reason)
  values(property,actor,TG_TABLE_NAME,entity,TG_OP,before_row,after_row,
-        case when TG_OP='DELETE' then 'Deleted financial record retained in the immutable audit stream.' else null end);
+        coalesce(case when TG_OP='DELETE' then 'Deleted financial record retained in the immutable audit stream.' end,''));
  if TG_OP='DELETE' then return old; end if;
  return new;
 end $$;
