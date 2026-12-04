@@ -76,6 +76,7 @@ export default function Login() {
           </form>}
 
           <p className="tp-fine">Don't have a login yet? Ask your building's reception desk to create one for you.</p>
+          <nav className="tp-legal-links" aria-label="Legal information"><a href="https://nesthub.sionaglobal.com/privacy/">Privacy</a><a href="https://nesthub.sionaglobal.com/terms/">Terms</a><a href="https://nesthub.sionaglobal.com/data-deletion/">Data deletion</a></nav>
         </div>
 
         <div className="tp-image-side">

@@ -64,9 +64,11 @@ export default function Login() {
           </form>
           <div className="or"><i></i>or<i></i></div>
           <GoogleSignIn />
-          <small><Link className="link" to="/forgot-password">Forgot password?</Link></small>
-          <small>New owner? <Link className="link" to="/register">Create an account</Link></small>
-          <small><a className="link" href="/privacy/">Privacy</a> · <a className="link" href="/terms/">Terms</a> · <a className="link" href="/data-deletion/">Data deletion</a></small>
+          <div className="auth-card-links">
+            <p><Link className="link" to="/forgot-password">Forgot password?</Link></p>
+            <p>New owner? <Link className="link" to="/register">Create an account</Link></p>
+            <nav aria-label="Legal information"><a className="link" href="/privacy/">Privacy</a><a className="link" href="/terms/">Terms</a><a className="link" href="/data-deletion/">Data deletion</a></nav>
+          </div>
         </section>
       </main>
     </div>

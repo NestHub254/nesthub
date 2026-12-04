@@ -54,3 +54,8 @@
 @media(max-width:760px){
   .auth-visual{height:170px}
 }
+
+.auth-card-links{display:grid;gap:8px;margin-top:18px;padding-top:17px;border-top:1px solid var(--line);text-align:center}
+.auth-card-links p{margin:0;color:var(--muted);font-size:12px;line-height:1.55}
+.auth-card-links nav{display:flex;justify-content:center;flex-wrap:wrap;gap:8px 16px;padding-top:3px}
+.auth-card-links nav .link{font-size:11px}
