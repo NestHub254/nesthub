@@ -18,13 +18,18 @@ Provider: https://www.brevo.com/products/transactional-email/
 API: https://developers.brevo.com/docs/send-a-transactional-email
 
 ## Proposed packaging (not enforced or charged yet)
-| Plan | Proposed KES/month | Limits and capabilities |
+| Plan | Proposed KES/month | Proposed limits and capabilities |
 | --- | ---: | --- |
-| Basic | 1,500 | 1 property / 10 units, tenant accounts, manual payments, repairs, in-app messages |
-| Standard | 2,500 | Up to 5 properties / unlimited units, managers and maintenance staff, expenses and reports |
-| Enterprise | 5,000 | Unlimited properties / units; portfolio reporting available, custom roles still planned |
+| Basic | 3,500 | 1 property / 50 let units / 2 management users; tenant portal, rent and deposit tracking, manual payments, repair photos, core PDF/CSV reports |
+| Growth | 5,500 | Up to 5 properties / 150 let units / 5 management users; Basic plus utility billing and meter evidence, expenses, move-out/deposit workflows, expanded reports |
+| Agency | 9,000 | Up to 20 properties / 300 let units / 12 management users; Growth plus agency portfolio and landlord remittance reports, property/room galleries, consolidated reports |
+| Custom | Quote | For portfolios above 300 let units or special requirements; agree limits, integrations, onboarding and support in writing before purchase |
 
-Tenants and staff inherit their owner's subscription; they do not purchase separate plans. Password recovery and access to existing balances must never depend on an active paid plan. Provider charges for SMS and payments are separate from subscription prices.
+Tenants and staff inherit their owner's subscription; they do not purchase separate plans. These prices and limits are proposals only; checkout and server-side plan enforcement are not active. Count let/occupied units so vacancies do not increase the bill. Password recovery and access to existing balances must never depend on an active paid plan. Provider charges for SMS and tenant payment processing are separate from subscription prices.
+
+Subscription collection is separate from collecting rent for a property. NestHub will act as the merchant for its software subscription: the owner selects a NestHub plan in checkout, the payment provider confirms a successful charge to the server, and the provider settles the proceeds to NestHub's merchant bank account. A property owner's rent collection settings do not receive or control NestHub subscription proceeds. M-Pesa mobile money requires the customer to approve each monthly payment prompt; automatic renewals require a provider channel that supports recurring charges. No subscription should activate based only on a browser redirect; use a verified, idempotent provider webhook and reconciliation path.
+
+The public pricing page may show plan cards and accept demo requests while the product is in demo mode. Do not present proposed limits as enforced or collect subscription payments until the payment provider account, test-to-live setup, verified webhook, plan lifecycle and access rules have been implemented and reviewed.
 
 Implementation should add an owner subscription record with plan, billing status, paid-through date and grace period, plus a central server entitlement resolver. Enforce property/unit limits transactionally when records are created and permissions on API actions; hiding buttons alone is insufficient. Count all retained units so archiving cannot evade limits. Downgrades should stop additions above the new limit without deleting existing data. Expired workspaces retain read access and recovery. Plan changes come only from verified, idempotent billing webhooks or a protected platform administrator—not an owner-controlled request field. Choose and connect a billing provider before enabling paid checkout.
 

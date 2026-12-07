@@ -396,9 +396,9 @@ section.lp-section-muted{ padding:5.5rem 4rem; }
   background:transparent; transition:all .25s ease;
 }
 .lp-toggle-btn.active{ background:#fff; color:var(--ink); box-shadow:var(--shadow-sm); }
-.lp-pricing-grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:1.6rem; margin-top:3rem; align-items:stretch; }
+.lp-pricing-grid{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1.1rem; margin-top:3rem; align-items:stretch; }
 .lp-price-card{
-  position:relative; padding:2.2rem; background:#fff; border:1px solid var(--line); border-radius:var(--radius-lg);
+  position:relative; padding:1.7rem; background:#fff; border:1px solid var(--line); border-radius:var(--radius-lg);
   display:flex; flex-direction:column; transition:transform .25s ease, box-shadow .25s ease;
 }
 .lp-price-card:hover{ transform:translateY(-6px); box-shadow:var(--shadow-md); }
@@ -411,11 +411,16 @@ section.lp-section-muted{ padding:5.5rem 4rem; }
 .lp-price-card h3{ font-size:1.15rem; margin-bottom:.4rem; }
 .lp-price-card .lp-price-tagline{ font-size:.85rem; color:var(--ink-soft); margin-bottom:1.4rem; min-height:2.6em; }
 .lp-price-amount{ display:flex; align-items:baseline; gap:6px; margin-bottom:1.6rem; }
-.lp-price-amount strong{ font-size:2.3rem; font-family:Arial, Helvetica, sans-serif; font-weight:800; }
+.lp-price-amount strong{ font-size:clamp(1.45rem,2vw,2.1rem); font-family:Arial, Helvetica, sans-serif; font-weight:800; }
 .lp-price-amount span{ color:var(--ink-faint); font-size:.85rem; }
+.lp-price-limit{ min-height:3em; padding:10px 12px; border-radius:10px; background:var(--bg-tint); color:var(--ink); font-size:.78rem; font-weight:700; line-height:1.5; }
 .lp-price-features{ flex:1; margin-bottom:1.8rem; }
 .lp-price-features li{ display:flex; gap:9px; font-size:.86rem; color:var(--ink-soft); padding:8px 0; align-items:flex-start; }
 .lp-price-features svg{ color:var(--accent); flex-shrink:0; margin-top:2px; }
+.lp-subscription-note{ max-width:900px; margin:2rem auto 0; padding:1.5rem 1.7rem; border:1px solid var(--line); border-radius:var(--radius-lg); background:var(--bg-tint); text-align:left; }
+.lp-subscription-note h3{ margin:0 0 .7rem; font-size:1.05rem; }
+.lp-subscription-note p{ margin:.55rem 0 0; color:var(--ink-soft); font-size:.87rem; line-height:1.65; }
+.lp-demo-select{ width:100%; padding:11px 14px; border:1px solid var(--line); border-radius:10px; color:var(--ink); background:var(--bg-tint); font:inherit; }
 
 /* ===================== demo + faq ===================== */
 .lp-demo-grid{ display:grid; grid-template-columns:1fr 1fr; gap:4rem; align-items:flex-start; }
@@ -520,7 +525,7 @@ section.lp-section-muted{ padding:5.5rem 4rem; }
   .lp-stats{ grid-template-columns:1fr 1fr; }
   .lp-chain{ grid-template-columns:1fr 1fr; }
   .lp-feature-grid, .lp-role-grid, .lp-who-grid{ grid-template-columns:1fr 1fr; }
-  .lp-pricing-grid{ grid-template-columns:1fr; max-width:440px; margin-inline:auto; }
+  .lp-pricing-grid{ grid-template-columns:repeat(2,minmax(0,1fr)); max-width:780px; margin-inline:auto; }
   .lp-price-card.popular{ transform:none; }
   .lp-highlight, .lp-demo-grid, .lp-contact-band{ grid-template-columns:1fr; gap:2.5rem; }
   .lp-highlight-image{ order:-1; }
@@ -539,6 +544,7 @@ section.lp-section-muted{ padding:5.5rem 4rem; }
   .lp-lifecycle{ grid-template-columns:1fr 1fr; }
   .lp-check-grid{ grid-template-columns:1fr; }
   .lp-form-row{ grid-template-columns:1fr; }
+  .lp-pricing-grid{ grid-template-columns:1fr; max-width:440px; }
   .lp-cta-inner{ padding:2.6rem 1.8rem; flex-direction:column; align-items:flex-start; }
   .lp-footer-grid{ grid-template-columns:1fr 1fr; }
 }

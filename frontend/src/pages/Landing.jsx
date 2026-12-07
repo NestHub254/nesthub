@@ -122,9 +122,10 @@ const LIFECYCLE = [
 ];
 
 const PRICING_PLANS = [
- {key:'basic',name:'Basic',kes:1500,tagline:'Proposed: one small property.',features:['1 property, up to 10 units','Tenant accounts & manual payments','Repairs & in-app messages','Email password recovery on every plan']},
- {key:'standard',name:'Standard',kes:2500,popular:true,tagline:'Proposed: growing property teams.',features:['Up to 5 properties, unlimited units','Manager & maintenance accounts','Expenses & monthly reports','Provider integrations when connected']},
- {key:'enterprise',name:'Enterprise',kes:5000,tagline:'Proposed: larger portfolios.',features:['Unlimited properties & units','Portfolio reports & CSV exports','Custom roles & integrations (planned)','Onboarding scope agreed separately']},
+ {key:'basic',name:'Basic',kes:3500,limit:'1 property · up to 50 let units · 2 management users',tagline:'For an owner managing one building.',features:['Owner and tenant portals','Rent, deposits, manual payment records and receipts','Repair requests with photo evidence','Core property reports with PDF and CSV export'],cta:'Request a Basic demo'},
+ {key:'growth',name:'Growth',kes:5500,popular:true,limit:'Up to 5 properties · 150 let units · 5 management users',tagline:'For a growing portfolio and on-site team.',features:['Everything in Basic','Utility billing with meter-photo evidence','Expense, deposit and move-out workflows','Expanded financial and staff activity reports'],cta:'Request a Growth demo'},
+ {key:'agency',name:'Agency',kes:9000,limit:'Up to 20 properties · 300 let units · 12 management users',tagline:'For agencies managing property for owners.',features:['Everything in Growth','Agency portfolio and landlord remittance reports','Property and room photo galleries','Consolidated reports and staff oversight'],cta:'Request an Agency demo'},
+ {key:'custom',name:'Custom',kes:null,limit:'For portfolios above 300 let units or special requirements',tagline:'A package scoped around your operation.',features:['Agree property, unit and team allowances','Review onboarding, imports and reporting needs','Confirm integrations and support scope first','Written proposal before any paid commitment'],cta:'Discuss a Custom plan'},
 ];
 
 const FAQS = [
@@ -132,7 +133,9 @@ const FAQS = [
   { q: 'How do tenants get access?', a: 'The owner moves a tenant into a vacant unit and creates their login. Tenants use the separate tenant portal.' },
   { q: 'Is my data isolated from other owners?', a: 'Yes. Every property, user, and ticket is checked against your owner or property permissions by the server.' },
   { q: 'Is rent collected through M-Pesa?', a: 'Tenants pay externally by M-Pesa or bank transfer and submit a reference. Management verifies it before confirming. STK push, card collection and automatic reconciliation are not connected yet.' },
-  { q: 'Can I switch between KES and USD?', a: 'Yes. USD is an approximate display conversion. Prices are proposed in KES; paid subscriptions and checkout are not active yet.' },
+  { q: 'How will a NestHub subscription be paid?', a: 'Paid subscriptions are not active yet. When enabled, the owner will choose a plan and pay NestHub through its payment provider checkout. The provider confirms payment to NestHub and settles funds to NestHub’s merchant bank account; rent collected for a property remains separate. M-Pesa payments require the owner to approve each monthly prompt. Automatic renewal may be offered through a supported card method.' },
+  { q: 'Are the plan limits active now?', a: 'No. The prices and package limits are proposed for planning and demo use. The app will enforce a plan only after subscriptions, payment confirmation and server-side limits are implemented.' },
+  { q: 'Can I switch between KES and USD?', a: 'Yes. USD is an approximate display conversion. The actual plan prices are proposed in KES; paid subscriptions and checkout are not active yet.' },
   { q: 'What happens after I request a demo?', a: "We'll get back to you within one business day by email or phone to schedule a walkthrough suited to your portfolio." },
 ];
 
@@ -453,8 +456,8 @@ export default function Landing() {
         {/* ============ PRICING ============ */}
         <section id="pricing" className="lp-section text-center">
           <div className="lp-eyebrow lp-eyebrow-center">Pricing</div>
-          <h2 className="lp-section-title">Proposed plans for a growing portfolio.</h2>
-          <p className="lp-lead">MVP access is currently unmetered. These are proposed packages; checkout, billing and plan limits are not active yet.</p>
+          <h2 className="lp-section-title">A plan for every property portfolio.</h2>
+          <p className="lp-lead">Transparent monthly packages for landlords and agencies. Prices and limits are proposed; subscriptions and plan enforcement are not active yet.</p>
           <div className="lp-pricing-toggle">
             <button
               type="button"
@@ -470,13 +473,14 @@ export default function Landing() {
           <div className="lp-pricing-grid">
             {PRICING_PLANS.map((plan) => (
               <div className={`lp-price-card${plan.popular ? ' popular' : ''}`} key={plan.key}>
-                {plan.popular && <span className="lp-price-badge">Proposed Standard</span>}
+                {plan.popular && <span className="lp-price-badge">Most popular</span>}
                 <h3>{plan.name}</h3>
                 <p className="lp-price-tagline">{plan.tagline}</p>
                 <div className="lp-price-amount">
-                  <strong>{formatPrice(plan.kes, currency)}</strong>
-                  <span>/ month</span>
+                  <strong>{plan.kes===null?'Tailored':formatPrice(plan.kes, currency)}</strong>
+                  <span>{plan.kes===null?'quote':'/ month'}</span>
                 </div>
+                <p className="lp-price-limit">{plan.limit}</p>
                 <ul className="lp-price-features">
                   {plan.features.map((f) => (
                     <li key={f}><CheckCircle2 size={16} />{f}</li>
@@ -484,12 +488,17 @@ export default function Landing() {
                 </ul>
                 <Link
                   className={`lp-btn ${plan.popular ? 'lp-btn-solid' : 'lp-btn-ghost'} lp-btn-lg`}
-                  to="/register"
+                  to="#demo"
                 >
-                  Explore {plan.name}
+                  {plan.cta}
                 </Link>
               </div>
             ))}
+          </div>
+          <div className="lp-subscription-note">
+            <h3>How subscription payments will work</h3>
+            <p>When subscriptions launch, the property owner will select a plan and pay NestHub through a secure payment-provider checkout. The provider will confirm the transaction to NestHub, then settle the proceeds to NestHub’s bank account. This is a payment to NestHub for the software; it does not route tenant rent through NestHub or change the property’s own M-Pesa or bank details.</p>
+            <p>For M-Pesa, the owner will approve the payment prompt each month. Any automatic renewal option will depend on a payment method and provider that support recurring charges. Until checkout is built and verified, these plans are for demonstration and do not charge anyone.</p>
           </div>
         </section>
 
@@ -513,6 +522,16 @@ export default function Landing() {
 
             <form className="lp-form reveal" data-reveal="right" onSubmit={handleDemoSubmit}>
               <input type="hidden" name="_subject" value="New NestHub demo request" />
+              <label className="lp-form-field">
+                <span>Plan you want to see</span>
+                <select name="plan" defaultValue="" className="lp-demo-select">
+                  <option value="">Choose a plan (optional)</option>
+                  <option>Basic · KES 3,500/month</option>
+                  <option>Growth · KES 5,500/month</option>
+                  <option>Agency · KES 9,000/month</option>
+                  <option>Custom · tailored quote</option>
+                </select>
+              </label>
               <label className="lp-form-field">
                 <span>Full name*</span>
                 <input type="text" name="name" required placeholder="Jane Wanjiru" />
