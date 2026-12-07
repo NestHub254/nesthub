@@ -169,6 +169,7 @@ function useReveal() {
 export default function Landing() {
   const [activeRole, setActiveRole] = useState(ROLE_TABS[0].key);
   const [currency, setCurrency] = useState('KES');
+  const [selectedPlan, setSelectedPlan] = useState('');
   const [demoStatus, setDemoStatus] = useState('idle'); // idle | sending | sent | error
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const activeTab = ROLE_TABS.find((r) => r.key === activeRole);
@@ -187,6 +188,7 @@ export default function Landing() {
       });
       if (res.ok) {
         setDemoStatus('sent');
+        setSelectedPlan('');
         form.reset();
       } else {
         setDemoStatus('error');
@@ -486,12 +488,17 @@ export default function Landing() {
                     <li key={f}><CheckCircle2 size={16} />{f}</li>
                   ))}
                 </ul>
-                <Link
+                <a
                   className={`lp-btn ${plan.popular ? 'lp-btn-solid' : 'lp-btn-ghost'} lp-btn-lg`}
-                  to="#demo"
+                  href="#demo"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    setSelectedPlan(plan.key);
+                    document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
                 >
                   {plan.cta}
-                </Link>
+                </a>
               </div>
             ))}
           </div>
@@ -524,12 +531,12 @@ export default function Landing() {
               <input type="hidden" name="_subject" value="New NestHub demo request" />
               <label className="lp-form-field">
                 <span>Plan you want to see</span>
-                <select name="plan" defaultValue="" className="lp-demo-select">
+                <select name="plan" value={selectedPlan} onChange={(event) => setSelectedPlan(event.target.value)} className="lp-demo-select">
                   <option value="">Choose a plan (optional)</option>
-                  <option>Basic · KES 3,500/month</option>
-                  <option>Growth · KES 5,500/month</option>
-                  <option>Agency · KES 9,000/month</option>
-                  <option>Custom · tailored quote</option>
+                  <option value="basic">Basic · KES 3,500/month</option>
+                  <option value="growth">Growth · KES 5,500/month</option>
+                  <option value="agency">Agency · KES 9,000/month</option>
+                  <option value="custom">Custom · tailored quote</option>
                 </select>
               </label>
               <label className="lp-form-field">
