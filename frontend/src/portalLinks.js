@@ -1,4 +1,4 @@
-const DEFAULT_TENANT_PORTAL_URL = 'https://nesthub-tenants.vercel.app';
+const DEFAULT_TENANT_PORTAL_URL = 'https://siona-nesthub-staging-tenant.web.app';
 
 function resolvePortalUrl(configuredUrl, fallbackUrl) {
   const candidate = String(configuredUrl ?? '').trim();
