@@ -8,12 +8,12 @@ import {
   KeyRound, CheckCheck, Loader2, ArrowRight, Menu, X,
 } from 'lucide-react';
 import '../styles/landing.css';
+import { TENANT_PORTAL_URL } from '../portalLinks.js';
 
 const WHATSAPP_NUMBER = '254701388400';
 const PHONE_DISPLAY = '0701 388 400';
 const FORM_ENDPOINT = 'https://formspree.io/f/xwpnwkoe';
 const USD_RATE = 129; // KES per USD, used for the display toggle only
-const TENANT_PORTAL_URL = import.meta.env.VITE_TENANT_PORTAL_URL || 'https://nesthub-tenants.vercel.app';
 
 const CORE_MODULES = [
   { icon: Building2, label: 'Property Management' },
