@@ -28,7 +28,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api\//, /^\/tenant(?:\/|$)/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/tenant(?:\/|$)/, /^\/documents(?:\/|$)/],
         // Network-first: a deployed update should never be hidden behind a stale cache.
         runtimeCaching: [
           {

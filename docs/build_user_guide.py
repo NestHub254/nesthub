@@ -163,9 +163,9 @@ def build_docx():
     p=d.add_paragraph(); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_before=Pt(32); set_run(p.add_run('TENANTS  ·  OWNERS  ·  PROPERTY MANAGERS  ·  MAINTENANCE'),12,True,BLUE)
     p=d.add_paragraph(); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; p.paragraph_format.space_before=Pt(180); set_run(p.add_run('Version 1.0  |  2026'),12,False,MUTED)
     p=d.add_paragraph(); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; set_run(p.add_run('nesthub.sionaglobal.com'),12,False,MUTED)
-    d.add_page_break()
     for title,items in pages:
         p=d.add_paragraph(); p.paragraph_format.space_after=Pt(10); set_run(p.add_run(title.upper()),12,True,BLUE)
+        p.paragraph_format.page_break_before=True
         step_no=0
         for item in items:
             kind=item[0]
@@ -177,9 +177,6 @@ def build_docx():
             else:
                 if kind=='num': step_no+=1
                 add_doc_text(d,item[1],kind,step_no)
-        d.add_page_break()
-    p=d.paragraphs[-1]
-    if p.text=='': p._element.getparent().remove(p._element)
     path=OUT/'nesthub-user-guide.docx'; d.save(path); return path
 
 # PDF styles and header/footer
