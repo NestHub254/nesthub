@@ -307,10 +307,10 @@ export default function Landing() {
           </div>
           <div className="lp-guide-callout">
             <p>Need help using NestHub? Follow the step-by-step guide for residents and property teams.</p>
-            <a className="lp-btn lp-btn-ghost" href="/documents/nesthub-user-guide.pdf" target="_blank" rel="noreferrer">
+            <a className="lp-btn lp-btn-ghost" href="/documents/nesthub-user-guide.pdf?v=2" target="_blank" rel="noreferrer">
               <FileText size={17} aria-hidden="true" /> Open the NestHub user guide
             </a>
-            <a className="lp-guide-word-link" href="/documents/nesthub-user-guide.docx" download>
+            <a className="lp-guide-word-link" href="/documents/nesthub-user-guide.docx?v=2" download>
               Download the editable Word copy
             </a>
           </div>
