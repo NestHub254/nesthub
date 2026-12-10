@@ -1,4 +1,5 @@
-const DEFAULT_TENANT_PORTAL_URL = 'https://siona-nesthub-staging-tenant.web.app';
+const DEFAULT_TENANT_PORTAL_URL = 'https://nesthub-tenants.vercel.app';
+const FIREBASE_TENANT_PORTAL_URL = 'https://nesthub.sionaglobal.com/tenant/login';
 
 function resolvePortalUrl(configuredUrl, fallbackUrl) {
   const candidate = String(configuredUrl ?? '').trim();
@@ -18,5 +19,7 @@ function resolvePortalUrl(configuredUrl, fallbackUrl) {
 
 export const TENANT_PORTAL_URL = resolvePortalUrl(
   import.meta.env.VITE_TENANT_PORTAL_URL,
-  DEFAULT_TENANT_PORTAL_URL,
+  typeof window !== 'undefined' && window.location.hostname === 'nesthub.sionaglobal.com'
+    ? FIREBASE_TENANT_PORTAL_URL
+    : DEFAULT_TENANT_PORTAL_URL,
 );
